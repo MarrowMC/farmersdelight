@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "###",
+    "###",
+    "###"
+  ],
+  "key": {
+    "#": "farmersdelight:straw"
+  },
+  "result": {
+    "id": "farmersdelight:straw_bale"
+  }
+}

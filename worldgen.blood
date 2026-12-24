@@ -1,0 +1,253 @@
+namespace farmersdelight
+
+// Deterministic `HOOK_CHUNK_GEN` wild crop and mushroom colony patch generator
+// matching upstream `WildCropGeneration.java` rarities and biome filters.
+// Always tags placed mod blocks with `marrow.mod_block_state(def_idx)`.
+
+/// Biome climate bucket used for wild crop placement.
+pub const BIOME_NONE: u8 = 0u8
+/// Beach biome (`wild_cabbages`, `wild_beetroots`, `sandy_shrub`).
+pub const BIOME_BEACH: u8 = 1u8
+/// Temperate overworld biome (`0.4 <= temp <= 0.9`: `wild_carrots`, `wild_onions`).
+pub const BIOME_TEMPERATE: u8 = 2u8
+/// Cold overworld biome (`0.1 <= temp <= 0.3`: `wild_potatoes`).
+pub const BIOME_COLD: u8 = 3u8
+/// Hot, dry overworld biome (`wild_tomatoes`).
+pub const BIOME_HOT_DRY: u8 = 4u8
+/// Wet overworld biome (`wild_rice`).
+pub const BIOME_WET: u8 = 5u8
+/// Mushroom island biome (`brown_mushroom_colony`, `red_mushroom_colony`).
+pub const BIOME_MUSHROOM: u8 = 6u8
+
+/// Classifies a canonical Minecraft biome ID string into a `BIOME_*` bucket.
+pub fn classify_biome_id(id: str) -> u8 {
+    if id == "minecraft:mushroom_fields" {
+        return BIOME_MUSHROOM
+    }
+    if id == "minecraft:beach" || id == "minecraft:snowy_beach" || id == "minecraft:stony_shore" {
+        return BIOME_BEACH
+    }
+    if id == "minecraft:swamp" || id == "minecraft:mangrove_swamp"
+        || id == "minecraft:jungle" || id == "minecraft:sparse_jungle" || id == "minecraft:bamboo_jungle"
+    {
+        return BIOME_WET
+    }
+    if id == "minecraft:desert" || id == "minecraft:savanna" || id == "minecraft:savanna_plateau"
+        || id == "minecraft:windswept_savanna" || id == "minecraft:badlands"
+        || id == "minecraft:eroded_badlands" || id == "minecraft:wooded_badlands"
+    {
+        return BIOME_HOT_DRY
+    }
+    if id == "minecraft:taiga" || id == "minecraft:old_growth_pine_taiga"
+        || id == "minecraft:old_growth_spruce_taiga" || id == "minecraft:windswept_hills"
+        || id == "minecraft:windswept_gravelly_hills" || id == "minecraft:windswept_forest"
+        || id == "minecraft:meadow"
+    {
+        return BIOME_COLD
+    }
+    if id == "minecraft:plains" || id == "minecraft:sunflower_plains"
+        || id == "minecraft:forest" || id == "minecraft:flower_forest"
+        || id == "minecraft:birch_forest" || id == "minecraft:old_growth_birch_forest"
+        || id == "minecraft:dark_forest" || id == "minecraft:pale_garden"
+        || id == "minecraft:cherry_grove" || id == "minecraft:river"
+    {
+        return BIOME_TEMPERATE
+    }
+    BIOME_NONE
+}
+
+/// Parses a newline- or NUL-separated `Data.registry_ids` buffer into a `raw_id -> BIOME_*` table.
+pub fn parse_biome_buckets(raw: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i <= raw.len() {
+        if i == raw.len() || raw[i] == '\n' || raw[i] == 0u8 {
+            if i > start {
+                let name: str = std.text.from_utf8_slice(raw[start..i]) ?? "".clone()
+                out.push(classify_biome_id(name))
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    move out
+}
+
+priv fn wg_read_state_name(state_id: u32) -> str needs { marrow.WorldRead } {
+    if state_id == 0u32 {
+        return "minecraft:air".clone()
+    }
+    let buf: [u8; 160] = [0u8; 160]
+    let n: i64 = marrow.WorldRead.block_state_name(state_id, mut buf)
+    if n <= 0i64 {
+        return "".clone()
+    }
+    let len: u64 = if n.to_u64() > buf.len() { buf.len() } else { n.to_u64() }
+    std.text.from_utf8_slice(buf[0u64..len]) ?? "".clone()
+}
+
+priv fn wg_mod_state(path: str) -> Option<u32> needs { marrow.Data } {
+    match marrow.Data.find_def_id(content.TBL_BLOCK.to_u8(), fd_hash(path)) {
+        .Some(idx) => .Some(marrow.mod_block_state(idx)),
+        .None => .None,
+    }
+}
+
+priv fn wg_is_sand(name: str) -> bool {
+    name == "minecraft:sand" || name == "minecraft:red_sand"
+}
+
+priv fn wg_is_dirt(name: str) -> bool {
+    name.starts_with("minecraft:grass_block")
+        || name == "minecraft:dirt"
+        || name == "minecraft:coarse_dirt"
+        || name == "minecraft:podzol"
+        || name == "minecraft:rooted_dirt"
+}
+
+priv fn wg_find_surface_y(dim: i32, x: i32, z: i32) -> Option<i32> needs { marrow.WorldRead } {
+    let y: i32 = 128i32
+    while y >= 50i32 {
+        let st: u32 = marrow.WorldRead.get_block(dim, x, y, z)
+        if st != 0u32 {
+            let above: u32 = marrow.WorldRead.get_block(dim, x, y + 1i32, z)
+            if above == 0u32 {
+                return .Some(y)
+            }
+            return .None
+        }
+        y -= 1i32
+    }
+    .None
+}
+
+priv fn wg_scatter_patch(
+    dim: i32,
+    ox: i32,
+    oy: i32,
+    oz: i32,
+    primary_state: u32,
+    secondary_state: u32,
+    soil_mode: u8,
+    mut rng: prim.SplitMix64,
+) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let t: u32 = 0u32
+    let placed: u32 = 0u32
+    while t < 32u32 && placed < 8u32 {
+        let dx: i32 = rng.next_range(13u64).to_i32() - 6i32
+        let dy: i32 = rng.next_range(7u64).to_i32() - 3i32
+        let dz: i32 = rng.next_range(13u64).to_i32() - 6i32
+        let px: i32 = ox + dx
+        let py: i32 = oy + dy
+        let pz: i32 = oz + dz
+        if marrow.WorldRead.is_loaded(dim, px >> 4i32, pz >> 4i32)
+            && marrow.WorldRead.get_block(dim, px, py + 1i32, pz) == 0u32
+        {
+            let below_name: str = wg_read_state_name(marrow.WorldRead.get_block(dim, px, py, pz))
+            let ok: bool = match soil_mode {
+                0u8 => wg_is_sand(below_name),
+                1u8 => wg_is_dirt(below_name),
+                2u8 => wg_is_dirt(below_name) || wg_is_sand(below_name),
+                _ => below_name.starts_with("minecraft:mycelium"),
+            }
+            if ok {
+                let use_sec: bool = secondary_state != 0u32 && rng.next_range(3u64) == 0u64
+                let st: u32 = if use_sec { secondary_state } else { primary_state }
+                marrow.WorldWrite.set_block(dim, px, py + 1i32, pz, st)
+                placed += 1u32
+            }
+        }
+        t += 1u32
+    }
+}
+
+/// Runs deterministic wild crop and mushroom colony generation for a newly generated Overworld chunk.
+/// Note: `wild_rice` (2-block submerged `half=lower/upper`) awaits `FD-GAP-01` + `FD-GAP-02`
+/// (`MBSP` `half` property and `SimpleWaterloggedBlock`).
+@overflow(wrap)
+pub fn generate_wild_crops_in_chunk(
+    dim: i32,
+    cx: i32,
+    cz: i32,
+    world_seed: u64,
+    biome_buckets: [u8],
+) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+    if dim != 0i32 || biome_buckets.len() == 0u64 {
+        return
+    }
+    let cb: [u8; 8] = [0u8; 8]
+    wire.put_i32_le(mut cb, 0u64, cx)
+    wire.put_i32_le(mut cb, 4u64, cz)
+    let cxu: u64 = wire.get_u32_le(cb, 0u64).to_u64()
+    let czu: u64 = wire.get_u32_le(cb, 4u64).to_u64()
+    let mix: u64 = world_seed
+        ^ (cxu * 0x9E37_79B9_7F4A_7C15u64)
+        ^ (czu * 0xBF58_476D_1CE4_E5B9u64)
+        ^ 0x4644_5747_3030_3031u64
+    let rng: prim.SplitMix64 = prim.SplitMix64.new(mix)
+    let ox: i32 = (cx * 16i32) + rng.next_range(16u64).to_i32()
+    let oz: i32 = (cz * 16i32) + rng.next_range(16u64).to_i32()
+    let .Some(oy) = wg_find_surface_y(dim, ox, oz) else {
+        return
+    }
+    let bid: u64 = marrow.WorldRead.biome_at(dim, ox, oy + 1i32, oz).to_u64()
+    if bid >= biome_buckets.len() {
+        return
+    }
+    let bucket: u8 = biome_buckets[bid]
+    if bucket == BIOME_BEACH {
+        if rng.next_range(30u64) == 0u64 {
+            if wg_mod_state("wild_cabbages") is .Some(p) {
+                let sec: u32 = wg_mod_state("sandy_shrub") ?? 0u32
+                wg_scatter_patch(dim, ox, oy, oz, p, sec, 0u8, mut rng)
+            }
+        }
+        if rng.next_range(30u64) == 0u64 {
+            if wg_mod_state("wild_beetroots") is .Some(p) {
+                let sec: u32 = wg_mod_state("sandy_shrub") ?? 0u32
+                wg_scatter_patch(dim, ox, oy, oz, p, sec, 0u8, mut rng)
+            }
+        }
+    } else if bucket == BIOME_TEMPERATE {
+        if rng.next_range(120u64) == 0u64 {
+            if wg_mod_state("wild_carrots") is .Some(p) {
+                let sec: u32 = marrow.WorldRead.block_state_id("minecraft:short_grass") ?? 0u32
+                wg_scatter_patch(dim, ox, oy, oz, p, sec, 1u8, mut rng)
+            }
+        }
+        if rng.next_range(120u64) == 0u64 {
+            if wg_mod_state("wild_onions") is .Some(p) {
+                let sec: u32 = marrow.WorldRead.block_state_id("minecraft:allium") ?? 0u32
+                wg_scatter_patch(dim, ox, oy, oz, p, sec, 1u8, mut rng)
+            }
+        }
+    } else if bucket == BIOME_COLD {
+        if rng.next_range(100u64) == 0u64 {
+            if wg_mod_state("wild_potatoes") is .Some(p) {
+                let sec: u32 = marrow.WorldRead.block_state_id("minecraft:fern") ?? 0u32
+                wg_scatter_patch(dim, ox, oy, oz, p, sec, 1u8, mut rng)
+            }
+        }
+    } else if bucket == BIOME_HOT_DRY {
+        if rng.next_range(100u64) == 0u64 {
+            if wg_mod_state("wild_tomatoes") is .Some(p) {
+                let sec: u32 = marrow.WorldRead.block_state_id("minecraft:dead_bush") ?? 0u32
+                wg_scatter_patch(dim, ox, oy, oz, p, sec, 2u8, mut rng)
+            }
+        }
+    } else if bucket == BIOME_MUSHROOM {
+        if rng.next_range(15u64) == 0u64 {
+            if wg_mod_state("brown_mushroom_colony") is .Some(p) {
+                let sec: u32 = marrow.WorldRead.block_state_id("minecraft:brown_mushroom") ?? 0u32
+                wg_scatter_patch(dim, ox, oy, oz, p, sec, 3u8, mut rng)
+            }
+        }
+        if rng.next_range(15u64) == 0u64 {
+            if wg_mod_state("red_mushroom_colony") is .Some(p) {
+                let sec: u32 = marrow.WorldRead.block_state_id("minecraft:red_mushroom") ?? 0u32
+                wg_scatter_patch(dim, ox, oy, oz, p, sec, 3u8, mut rng)
+            }
+        }
+    }
+}

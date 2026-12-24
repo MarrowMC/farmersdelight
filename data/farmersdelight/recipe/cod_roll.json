@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "farmersdelight:cod_slice",
+    "farmersdelight:cod_slice",
+    "farmersdelight:cooked_rice"
+  ],
+  "result": {
+    "id": "farmersdelight:cod_roll",
+    "count": 2
+  }
+}

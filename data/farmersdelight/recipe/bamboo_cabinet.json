@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "group": "fd_cabinet",
+  "pattern": [
+    "___",
+    "D D",
+    "___"
+  ],
+  "key": {
+    "D": "minecraft:bamboo_trapdoor",
+    "_": "minecraft:bamboo_slab"
+  },
+  "result": {
+    "id": "farmersdelight:bamboo_cabinet"
+  }
+}

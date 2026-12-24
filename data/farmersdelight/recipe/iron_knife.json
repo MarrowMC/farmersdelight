@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "m",
+    "s"
+  ],
+  "key": {
+    "m": "#c:ingots/iron",
+    "s": "minecraft:stick"
+  },
+  "result": {
+    "id": "farmersdelight:iron_knife"
+  }
+}

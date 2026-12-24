@@ -1,0 +1,650 @@
+namespace farmersdelight
+
+// Unit, property, conservation, anti-exploit, `SimHost`, and zero-allocation
+// `@budget(max_heap_allocs: 0)` tests for Farmer's Delight.
+
+@budget(max_heap_allocs: 0)
+priv fn t_budget_match_and_tick(
+    rb: FdRecipeBook,
+    cat: FdCatalog,
+    mut stove: StoveState,
+    mut pot: CookingPotState,
+    mut sk: SkilletState,
+    mut cb: CuttingBoardState,
+    mut rng: prim.SplitMix64,
+) -> bool {
+    let sd: [FdStack; 6] = [FdStack.empty(); 6]
+    let _ = tick_stove(mut stove, rb, false, mut sd)
+    let pr: [FdStack; 6] = [FdStack.empty(); 6]
+    let _ = tick_cooking_pot(mut pot, rb, cat, mut pr)
+    let _ = tick_skillet(mut sk, rb)
+    let co: [FdStack; 4] = [FdStack.empty(); 4]
+    let (snd, _) = process_cutting_board(mut cb, rb, TOOL_KNIFE, 0u32, 0.1f32, mut rng, mut co)
+    snd != 0u64
+}
+
+priv fn t_count_item_meta(
+    cont: [FdStack],
+    pinv: [FdStack; 36],
+    carried: FdStack,
+    drops: [FdStack],
+    hash: u64,
+    meta: u32,
+) -> i64 {
+    let total: i64 = 0i64
+    let i: u64 = 0u64
+    while i < cont.len() {
+        if cont[i].item_hash == hash && cont[i].meta_id == meta {
+            total += cont[i].count.to_i64()
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < 36u64 {
+        if pinv[i].item_hash == hash && pinv[i].meta_id == meta {
+            total += pinv[i].count.to_i64()
+        }
+        i += 1u64
+    }
+    if carried.item_hash == hash && carried.meta_id == meta {
+        total += carried.count.to_i64()
+    }
+    i = 0u64
+    while i < drops.len() {
+        if drops[i].item_hash == hash && drops[i].meta_id == meta {
+            total += drops[i].count.to_i64()
+        }
+        i += 1u64
+    }
+    total
+}
+
+test "mcnt_and_mrcp_pack_counts_and_integrity" {
+    let mcnt: Vec<u8> = build_content_defs()
+    assert content.verify_header(mcnt.view_of()) is .Ok(())
+    assert content.verify_digest(mcnt.view_of()) is .Ok(())
+    assert content.count_of(mcnt.view_of(), content.TBL_BLOCK) == FD_BLOCK_COUNT
+    assert content.count_of(mcnt.view_of(), content.TBL_ITEM) == FD_ITEM_COUNT
+    assert content.count_of(mcnt.view_of(), content.TBL_SOUND) == FD_SOUND_COUNT
+    assert content.count_of(mcnt.view_of(), content.TBL_EFFECT) == FD_EFFECT_COUNT
+    assert content.count_of(mcnt.view_of(), content.TBL_PARTICLE) == FD_PARTICLE_COUNT
+    assert content.count_of(mcnt.view_of(), content.TBL_ENTITY) == FD_ENTITY_COUNT
+    assert content.count_of(mcnt.view_of(), content.TBL_ENCHANTMENT) == FD_ENCHANT_COUNT
+    assert content.count_of(mcnt.view_of(), content.TBL_DAMAGE_TYPE) == FD_DAMAGE_TYPE_COUNT
+    assert content.count_of(mcnt.view_of(), content.TBL_CREATIVE_TAB) == 1u32
+
+    // Verify debug_pumpkin_pie is hidden and stove is creative tab icon.
+    let .Some(dbg_it) = content.find_item(mcnt.view_of(), fd_hash("debug_pumpkin_pie")) else {
+        assert false
+        return
+    }
+    assert dbg_it.tab_id == content.CREATIVE_TAB_HIDDEN
+
+    let .Some(tab) = content.find_creative_tab(mcnt.view_of(), fd_hash(FD_TAB_PATH)) else {
+        assert false
+        return
+    }
+    let .Some(stove_idx) = content.find_index(mcnt.view_of(), content.TBL_ITEM, fd_hash("stove")) else {
+        assert false
+        return
+    }
+    assert tab.icon_item_id == stove_idx
+
+    // Verify block bases (straw_bale pillar, rope_fence, rope_fence_gate) and MSH2/MBSP.
+    assert content.block_base_count(mcnt.view_of()) == 3u32
+    assert content.block_state_prop_count(mcnt.view_of()) > 0u32
+    let msh2: [u8] = content.mcnt_msh2_slice(mcnt.view_of())
+    assert content.msh2_verify(msh2)
+
+    // Verify netherite knife is fireproof and skillet has iron weapon stats.
+    let .Some(nk) = content.find_item(mcnt.view_of(), fd_hash("netherite_knife")) else {
+        assert false
+        return
+    }
+    assert (nk.flags & content.ITEM_FIREPROOF) != 0u32 && nk.durability == 2031u32
+    let .Some(sk) = content.find_item(mcnt.view_of(), fd_hash("skillet")) else {
+        assert false
+        return
+    }
+    assert sk.durability == 250u32 && sk.attack_dmg == 8.0f32 && sk.max_stack == 1u16
+
+    // Verify MRC2 recipe graph & exported companion .clot.
+    let mrcp: Vec<u8> = build_fd_mrcp()
+    assert craft.verify_mrcp(mrcp.view_of()) is .Ok(())
+    let .Ok(mv) = craft.MrcpView.open(mrcp.view_of()) else {
+        assert false
+        return
+    }
+    assert craft.MrcpView.recipe_count(mv) == FD_MRCP_RECIPE_COUNT
+
+    let clot: Vec<u8> = build_farmersdelight_mcnt_clot()
+    assert clot.len() > mcnt.len()
+}
+
+test "catalog_foods_compost_fuels_and_tools" {
+    let cat: FdCatalog = FdCatalog.new()
+    assert cat.food_by_hash.len() == 80u64
+    assert cat.compost_bps.len() == 38u64
+    assert cat.fuel_ticks.len() == 24u64
+    assert cat.cabinet_path.len() == 11u64
+    assert cat.pie_slice.len() == 4u64
+    assert cat.feast_spec.len() == 6u64
+    // Crimson and warped cabinets must NOT be furnace fuels.
+    assert !cat.fuel_ticks.contains(fd_hash("crimson_cabinet"))
+    assert !cat.fuel_ticks.contains(fd_hash("warped_cabinet"))
+    assert cat.fuel_ticks.lookup(fd_hash("oak_cabinet")) == .Some(300u32)
+    assert cat.fuel_ticks.lookup(fd_hash("straw_bale")) == .Some(1000u32)
+    // 26.4.1 copper tools recognized.
+    assert FdCatalog.tool_of(cat, mc_hash("copper_axe")) == TOOL_AXE
+    assert FdCatalog.tool_of(cat, fd_hash("flint_knife")) == TOOL_KNIFE
+    // Kelp roll 2.4s (48t), 12 nutrition, 0.5 sat mod.
+    let .Some(kr) = cat.food_by_hash.lookup(fd_hash("kelp_roll")) else {
+        assert false
+        return
+    }
+    assert kr.nutrition == 12u16 && kr.eat_ticks == 48u16 && kr.sat_mod == 0.5f32
+    // Chicken soup & fried rice 1.3.2 nerf (3 min = 3600 ticks).
+    let .Some(cs) = cat.food_by_hash.lookup(fd_hash("chicken_soup")) else {
+        assert false
+        return
+    }
+    assert cs.effect_dur == 3600i32 && cs.remainder_hash == mc_hash("bowl")
+}
+
+test "all_cooking_cutting_and_campfire_recipes_match" {
+    let rb: FdRecipeBook = FdRecipeBook.new()
+    assert rb.cooking.len() == FD_COOKING_RECIPE_COUNT.to_u64()
+    assert rb.cutting.len() == FD_CUTTING_RECIPE_COUNT.to_u64()
+    assert rb.campfire.len() == FD_CAMPFIRE_RECIPE_COUNT.to_u64()
+
+    // Every single one of the 28 cooking recipes must match its own ingredients in reverse order!
+    let i: u64 = 0u64
+    while i < rb.cooking.len() {
+        let ins: [FdStack; 6] = [FdStack.empty(); 6]
+        let n: u64 = rb.cooking[i].ing_count.to_u64()
+        let k: u64 = 0u64
+        while k < n {
+            let h: u64 = cooking_ing_first(rb, i.to_u32(), n - 1u64 - k)
+            ins[k] = FdStack.new(h, 1i32, 0u32)
+            k += 1u64
+        }
+        assert match_cooking_recipe(rb, ins) is .Some(_)
+        i += 1u64
+    }
+
+    // Every single one of the 105 cutting recipes must match every one of its input items!
+    i = 0u64
+    while i < rb.cutting.len() {
+        let sp: IngSpan = rb.cutting[i].input
+        let tk: u8 = rb.cutting[i].tool_kind
+        let k: u64 = 0u64
+        while k < sp.len.to_u64() {
+            let ih: u64 = rb.item_pool[sp.off.to_u64() + k]
+            assert match_cutting_recipe(rb, ih, tk) is .Some(_)
+            k += 1u64
+        }
+        i += 1u64
+    }
+
+    // neoforge:difference check: melon_slice must NOT satisfy chicken_soup vegetable slot.
+    let bad_soup: [FdStack; 6] = [
+        FdStack.new(mc_hash("chicken"), 1i32, 0u32),
+        FdStack.new(mc_hash("carrot"), 1i32, 0u32),
+        FdStack.new(fd_hash("cabbage"), 1i32, 0u32),
+        FdStack.new(mc_hash("melon_slice"), 1i32, 0u32),
+        FdStack.empty(),
+        FdStack.empty(),
+    ]
+    assert match_cooking_recipe(rb, bad_soup) is .None
+
+    // Special recipe pure evaluators.
+    let dgrid: [FdStack; 4] = [
+        FdStack.new(mc_hash("wheat"), 1i32, 0u32),
+        FdStack.empty(),
+        FdStack.new(mc_hash("water_bucket"), 1i32, 0u32),
+        FdStack.empty(),
+    ]
+    let .Some((dout, wslot)) = eval_dough_recipe(dgrid) else {
+        assert false
+        return
+    }
+    assert dout.item_hash == fd_hash("wheat_dough") && wslot == 2u64
+
+    let .Some((srv, rem)) = eval_food_serving_recipe(
+        FdStack.new(fd_hash("beef_stew"), 3i32, 0u32),
+        mc_hash("bowl"),
+        FdStack.new(mc_hash("bowl"), 1i32, 0u32),
+    ) else {
+        assert false
+        return
+    }
+    assert srv.count == 1i32 && rem.count == 2i32
+}
+
+test "cooking_pot_stove_skillet_and_cutting_board_sim" {
+    let rb: FdRecipeBook = FdRecipeBook.new()
+    let cat: FdCatalog = FdCatalog.new()
+    let rng: prim.SplitMix64 = prim.SplitMix64.new(42u64)
+
+    // Cooking Pot: beef_stew (beef + carrot + potato, 200t, bowl container, 1 XP).
+    let pot: CookingPotState = CookingPotState.new(pos_key(0i32, 0i32, 64i32, 0i32), 2u8)
+    pot.heated = true
+    pot.slots[0u64] = FdStack.new(mc_hash("beef"), 2i32, 0u32)
+    pot.slots[1u64] = FdStack.new(mc_hash("carrot"), 2i32, 0u32)
+    pot.slots[2u64] = FdStack.new(mc_hash("potato"), 2i32, 0u32)
+    let rems: [FdStack; 6] = [FdStack.empty(); 6]
+    let t: u32 = 0u32
+    while t < 200u32 {
+        let _ = tick_cooking_pot(mut pot, rb, cat, mut rems)
+        t += 1u32
+    }
+    assert pot.slots[POT_SLOT_MEAL].item_hash == fd_hash("beef_stew")
+    assert pot.slots[POT_SLOT_MEAL].count == 1i32
+    assert FdStack.is_empty(pot.slots[POT_SLOT_OUTPUT])
+    // Insert a bowl -> auto-serves into output slot 8.
+    pot.slots[POT_SLOT_CONTAINER] = FdStack.new(mc_hash("bowl"), 1i32, 0u32)
+    let _ = tick_cooking_pot(mut pot, rb, cat, mut rems)
+    assert FdStack.is_empty(pot.slots[POT_SLOT_MEAL])
+    assert FdStack.is_empty(pot.slots[POT_SLOT_CONTAINER])
+    assert pot.slots[POT_SLOT_OUTPUT].item_hash == fd_hash("beef_stew")
+    assert pot.slots[POT_SLOT_OUTPUT].count == 1i32
+    assert pot_take_xp(mut pot, mut rng) == 1i32
+    assert pot_take_xp(mut pot, mut rng) == 0i32
+
+    // Upstream 1.3.3 component-mismatch guard: meal with meta_id=7 must not merge with fresh meta_id=0.
+    pot.slots[POT_SLOT_MEAL] = FdStack.new(fd_hash("beef_stew"), 1i32, 7u32)
+    pot.cook_time = 0u32
+    let _ = tick_cooking_pot(mut pot, rb, cat, mut rems)
+    assert pot.cook_time == 0u32
+
+    // Upstream #1221: non-contained meal (dumplings) is not consumed by right-clicking with dumplings.
+    let dpot: CookingPotState = CookingPotState.new(pos_key(0i32, 1i32, 64i32, 0i32), 2u8)
+    dpot.slots[POT_SLOT_MEAL] = FdStack.new(fd_hash("dumplings"), 2i32, 0u32)
+    assert pot_use_held_container(mut dpot, cat, fd_hash("dumplings")) is .None
+    assert dpot.slots[POT_SLOT_MEAL].count == 2i32
+
+    // Ingredient remainder: hot_cocoa uses milk_bucket -> ejects empty bucket.
+    let hpot: CookingPotState = CookingPotState.new(pos_key(0i32, 2i32, 64i32, 0i32), 2u8)
+    hpot.heated = true
+    hpot.slots[0u64] = FdStack.new(mc_hash("milk_bucket"), 1i32, 0u32)
+    hpot.slots[1u64] = FdStack.new(mc_hash("sugar"), 1i32, 0u32)
+    hpot.slots[2u64] = FdStack.new(mc_hash("cocoa_beans"), 1i32, 0u32)
+    hpot.slots[3u64] = FdStack.new(mc_hash("cocoa_beans"), 1i32, 0u32)
+    let saw_bucket: bool = false
+    t = 0u32
+    while t < 200u32 {
+        let (_, rc) = tick_cooking_pot(mut hpot, rb, cat, mut rems)
+        if rc > 0u64 && rems[0u64].item_hash == mc_hash("bucket") {
+            saw_bucket = true
+        }
+        t += 1u32
+    }
+    assert saw_bucket
+
+    // Stove: 600t cook, cools by 2 when unlit, ejects when blocked above.
+    let stove: StoveState = StoveState.new(pos_key(0i32, 3i32, 64i32, 0i32), 2u8, true)
+    assert stove_add_item(mut stove, rb, FdStack.new(mc_hash("beef"), 1i32, 0u32))
+    let sd: [FdStack; 6] = [FdStack.empty(); 6]
+    t = 0u32
+    while t < 10u32 {
+        let _ = tick_stove(mut stove, rb, false, mut sd)
+        t += 1u32
+    }
+    assert stove.progress[0u64] == 10u32
+    stove.lit = false
+    let _ = tick_stove(mut stove, rb, false, mut sd)
+    assert stove.progress[0u64] == 8u32
+    stove.lit = true
+    let cooked: bool = false
+    t = 0u32
+    while t < 592u32 {
+        let (_, dc) = tick_stove(mut stove, rb, false, mut sd)
+        if dc == 1u64 && sd[0u64].item_hash == mc_hash("cooked_beef") {
+            cooked = true
+        }
+        t += 1u32
+    }
+    assert cooked && StoveState.is_empty(stove)
+
+    // Skillet: Fire Aspect II reduces 600t -> 60t; waterlogged ejects immediately.
+    assert skillet_cook_time(600u32, 0u32) == 120u32
+    assert skillet_cook_time(600u32, 1u32) == 90u32
+    assert skillet_cook_time(600u32, 2u32) == 60u32
+    assert skillet_cook_time(600u32, 5u32) == 60u32
+    let sk: SkilletState = SkilletState.new(pos_key(0i32, 4i32, 64i32, 0i32), 2u8, 99u32, 2u8)
+    sk.heated = true
+    assert skillet_add_stack(mut sk, rb, cat, FdStack.new(fd_hash("bacon"), 2i32, 0u32)) == 2i32
+    let sk_out: FdStack = FdStack.empty()
+    t = 0u32
+    while t < 60u32 {
+        let (_, o) = tick_skillet(mut sk, rb)
+        if !FdStack.is_empty(o) { sk_out = o }
+        t += 1u32
+    }
+    assert sk_out.item_hash == fd_hash("cooked_bacon") && sk.stored.count == 1i32
+    sk.waterlogged = true
+    let (_, ej) = tick_skillet(mut sk, rb)
+    assert ej.item_hash == fd_hash("bacon") && ej.count == 1i32 && FdStack.is_empty(sk.stored)
+
+    // Zero-heap-allocation budget check on hot tick + matching paths.
+    let cb: CuttingBoardState = CuttingBoardState.new(pos_key(0i32, 5i32, 64i32, 0i32), 2u8)
+    cb.stored = FdStack.new(fd_hash("cabbage"), 1i32, 0u32)
+    assert t_budget_match_and_tick(rb, cat, mut stove, mut pot, mut sk, mut cb, mut rng)
+    assert FdStack.is_empty(cb.stored)
+}
+
+test "randomized_gui_click_conservation_and_meta_preservation" {
+    let cat: FdCatalog = FdCatalog.new()
+    let rng: prim.SplitMix64 = prim.SplitMix64.new(0xDEAD_BEEF_CAFE_0001u64)
+    let h_beef: u64 = mc_hash("beef")
+    let h_bowl: u64 = mc_hash("bowl")
+    let h_stew: u64 = fd_hash("beef_stew")
+    let h_knife: u64 = fd_hash("iron_knife")
+
+    // Test both Cooking Pot (is_pot=true) and Cabinet (is_pot=false) over 600 random clicks each.
+    let pot_slots: [FdStack; 9] = [FdStack.empty(); 9]
+    pot_slots[POT_SLOT_MEAL] = FdStack.new(h_stew, 5i32, 0u32)
+    pot_slots[POT_SLOT_OUTPUT] = FdStack.new(h_stew, 3i32, 11u32)
+    let pinv: [FdStack; 36] = [FdStack.empty(); 36]
+    pinv[0u64] = FdStack.new(h_beef, 40i32, 0u32)
+    pinv[1u64] = FdStack.new(h_beef, 12i32, 77u32)
+    pinv[2u64] = FdStack.new(h_bowl, 20i32, 0u32)
+    pinv[9u64] = FdStack.new(h_stew, 10i32, 11u32)
+    pinv[10u64] = FdStack.new(h_knife, 1i32, 555u32)
+    let carried: FdStack = FdStack.empty()
+    let drops: Vec<FdStack> = Vec.new<FdStack>()
+
+    let step: u32 = 0u32
+    while step < 600u32 {
+        let sidx: u64 = rng.next_range(45u64)
+        let act: u8 = (rng.next_range(9u64) + 1u64).to_u8()
+        let arg: u8 = if act == ACT_HOTBAR_SWAP { rng.next_range(9u64).to_u8() } else { rng.next_range(2u64).to_u8() }
+        let out: ClickOutcome = apply_slot_click(mut pot_slots, mut pinv, mut carried, cat, true, h_bowl, sidx, act, arg, false)
+        if !FdStack.is_empty(out.dropped) {
+            drops.push(out.dropped)
+        }
+        // Meal display slot is strictly read-only.
+        assert pot_slots[POT_SLOT_MEAL] == FdStack.new(h_stew, 5i32, 0u32)
+        // Output slot can never receive foreign items.
+        assert FdStack.is_empty(pot_slots[POT_SLOT_OUTPUT]) || pot_slots[POT_SLOT_OUTPUT].item_hash == h_stew
+        step += 1u32
+    }
+    assert t_count_item_meta(pot_slots, pinv, carried, drops.view_of(), h_beef, 0u32) == 40i64
+    assert t_count_item_meta(pot_slots, pinv, carried, drops.view_of(), h_beef, 77u32) == 12i64
+    assert t_count_item_meta(pot_slots, pinv, carried, drops.view_of(), h_bowl, 0u32) == 20i64
+    assert t_count_item_meta(pot_slots, pinv, carried, drops.view_of(), h_stew, 0u32) == 5i64
+    assert t_count_item_meta(pot_slots, pinv, carried, drops.view_of(), h_stew, 11u32) == 13i64
+    assert t_count_item_meta(pot_slots, pinv, carried, drops.view_of(), h_knife, 555u32) == 1i64
+
+    // Rapid merge-then-pickup: PickupAllMatching with empty cursor must pick up, not swallow!
+    let c27: [FdStack; 27] = [FdStack.empty(); 27]
+    c27[0u64] = FdStack.new(h_beef, 16i32, 0u32)
+    let p2: [FdStack; 36] = [FdStack.empty(); 36]
+    let cur2: FdStack = FdStack.empty()
+    let r: ClickOutcome = apply_slot_click(mut c27, mut p2, mut cur2, cat, false, 0u64, 0u64, ACT_PICKUP_MATCHING, 0u8, false)
+    assert r.changed && cur2.count == 16i32 && FdStack.is_empty(c27[0u64])
+}
+
+test "save_roundtrip_and_corrupt_rejection" {
+    let w: FdWorld = FdWorld.new()
+    let st: StoveState = StoveState.new(pos_key(-1i32, -100i32, -60i32, 250i32), 3u8, true)
+    st.slots[0u64] = FdStack.new(mc_hash("beef"), 1i32, 42u32)
+    st.progress[0u64] = 123u32
+    st.total[0u64] = 600u32
+    w.stoves.push(st)
+
+    let pot: CookingPotState = CookingPotState.new(pos_key(0i32, 4i32, 65i32, -8i32), 4u8)
+    pot.slots[POT_SLOT_MEAL] = FdStack.new(fd_hash("beef_stew"), 12i32, 0u32)
+    pot.meal_container = mc_hash("bowl")
+    pot.stored_xp_x1000 = 3500u64
+    w.pots.push(pot)
+
+    let cab: Container27State = Container27State.new(pos_key(0i32, 5i32, 64i32, 5i32), C27_CABINET, 2u8, fd_hash("oak_cabinet"))
+    cab.slots[26u64] = FdStack.new(fd_hash("iron_knife"), 1i32, 9001u32)
+    cab.open_count = 3u16
+    w.containers.push(cab)
+
+    let raw: Vec<u8> = encode_world_save(w)
+    let .Some(rt) = decode_world_save(raw.view_of()) else {
+        assert false
+        return
+    }
+    assert rt.stoves.len() == 1u64 && rt.stoves[0u64].pos == pos_key(-1i32, -100i32, -60i32, 250i32)
+    assert rt.stoves[0u64].slots[0u64].meta_id == 42u32
+    assert rt.pots.len() == 1u64 && rt.pots[0u64].stored_xp_x1000 == 3500u64
+    assert rt.containers.len() == 1u64 && rt.containers[0u64].open_count == 0u16
+    assert rt.containers[0u64].slots[26u64].meta_id == 9001u32
+
+    // Truncated & bit-flipped blobs must fail closed.
+    let empty: [u8; 0] = []
+    assert decode_world_save(empty) is .None
+    assert decode_world_save(raw.view_of()[0u64..10u64]) is .None
+    assert decode_world_save(raw.view_of()[0u64..raw.len() - 1u64]) is .None
+    let bad: Vec<u8> = raw.clone()
+    let last: u64 = bad.len() - 1u64
+    bad[last] = bad[last] ^ 0x01u8
+    assert decode_world_save(bad.view_of()) is .None
+}
+
+test "net_codecs_and_gameplay_formulas" {
+    let buf: [u8; 32] = [0u8; 32]
+    let pkt: FdC2s = .SlotClick { screen_id: SCREEN_COOKING_POT, pos: pos_key(0i32, -3i32, 64i32, 9i32), slot_idx: 44u16, action: ACT_HOTBAR_SWAP, arg: 8u8 }
+    let n: u64 = encode_c2s(pkt, mut buf)
+    assert n == 26u64 && decode_c2s(buf[0u64..n]) == .Some(pkt)
+    // Reject truncated, oversized, out-of-range slot, bad hotbar arg, bad recipe idx.
+    assert decode_c2s(buf[0u64..25u64]) is .None
+    assert decode_c2s(buf[0u64..27u64]) is .None
+    buf[25u64] = 9u8
+    assert decode_c2s(buf[0u64..26u64]) is .None
+    let bad_rf: u64 = encode_c2s(.RecipeFill { pos: pos_key(0i32, 0i32, 64i32, 0i32), recipe_idx: 99u16 }, mut buf)
+    assert decode_c2s(buf[0u64..bad_rf]) is .None
+
+    // Reach check rejects dead, wrong-dim, NaN, and > 8 blocks.
+    let tgt: PosKey = pos_key(0i32, 0i32, 64i32, 0i32)
+    assert is_player_within_reach(0i32, marrow.Vec3d { x: 0.5, y: 64.5, z: 3.5 }, true, tgt)
+    assert !is_player_within_reach(0i32, marrow.Vec3d { x: 0.5, y: 64.5, z: 3.5 }, false, tgt)
+    assert !is_player_within_reach(-1i32, marrow.Vec3d { x: 0.5, y: 64.5, z: 3.5 }, true, tgt)
+    assert !is_player_within_reach(0i32, marrow.Vec3d { x: 0.5, y: 64.5, z: 9.0 }, true, tgt)
+    assert !is_player_within_reach(0i32, marrow.Vec3d { x: std.f64.NAN, y: 64.5, z: 0.5 }, true, tgt)
+
+    // Backstabbing: target at origin facing south (yaw=0 -> +Z), attacker behind at -Z.
+    assert backstab_is_behind(marrow.Vec3d { x: 0.0, y: 0.0, z: 0.0 }, 0.0f32, marrow.Vec3d { x: 0.0, y: 0.0, z: -2.0 })
+    assert !backstab_is_behind(marrow.Vec3d { x: 0.0, y: 0.0, z: 0.0 }, 0.0f32, marrow.Vec3d { x: 0.0, y: 0.0, z: 2.0 })
+    assert std.f32.abs(backstab_damage(10.0f32, 1u32) - 14.0f32) < 0.001f32
+    assert std.f32.abs(backstab_damage(10.0f32, 3u32) - 18.0f32) < 0.001f32
+
+    // Pies, feasts (including 8-serving Rice Roll Medley), compost, safety net, effects.
+    let cat: FdCatalog = FdCatalog.new()
+    let .Some(mspec) = cat.feast_spec.lookup(fd_hash("rice_roll_medley_block")) else {
+        assert false
+        return
+    }
+    let fb: FoodBlockState = FoodBlockState { pos: tgt, block_hash: fd_hash("rice_roll_medley_block"), facing: 2u8, is_pie: false, value: 8u8 }
+    let s8: FoodBlockStep = step_feast_serve(mut fb, mspec, 0u64)
+    assert s8.handled && s8.output.item_hash == fd_hash("kelp_roll_slice") && fb.value == 7u8
+    let _ = step_feast_serve(mut fb, mspec, 0u64)
+    let _ = step_feast_serve(mut fb, mspec, 0u64)
+    let s5: FoodBlockStep = step_feast_serve(mut fb, mspec, 0u64)
+    assert s5.output.item_hash == fd_hash("salmon_roll")
+    assert std.f64.abs(safety_net_bounce_vy(-1.0, true, false) - 0.6) < 0.0001
+    assert safety_net_bounce_vy(-1.0, true, true) == -1.0
+    assert nourishment_should_clear_exhaustion(true, false, 5.0f32)
+    assert !nourishment_should_clear_exhaustion(true, true, 5.0f32)
+    assert comfort_should_heal(80i32, false, 0.0f32, 10.0f32, 20.0f32)
+    assert !comfort_should_heal(80i32, true, 0.0f32, 10.0f32, 20.0f32)
+    assert std.f32.abs(compost_step_chance(5u32, true, 15u8) - 0.3f32) < 0.001f32
+    assert step_compost(7u8, 0.5f32, 0.1f32) == (7u8, true)
+    assert classify_biome_id("minecraft:beach") == BIOME_BEACH
+    assert classify_biome_id("minecraft:mushroom_fields") == BIOME_MUSHROOM
+    assert is_dark_canvas_sign_color(FdConfig.defaults(), "black")
+    assert !is_dark_canvas_sign_color(FdConfig.defaults(), "white")
+}
+
+test "simhost_lifecycle_gui_and_no_ghost_screen" {
+    let sim = marrow.sim_new()
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 2.0 })
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        on_server_tick()
+        // Render Cooking Pot + Recipe Book + Cabinet directly on SimHost Ui.
+        let cat: FdCatalog = FdCatalog.new()
+        let rb: FdRecipeBook = FdRecipeBook.new()
+        let cfg: FdConfig = FdConfig.defaults()
+        let pot: CookingPotState = CookingPotState.new(pos_key(0i32, 0i32, 64i32, 0i32), 2u8)
+        pot.heated = true
+        let pinv: [FdStack; 36] = [FdStack.empty(); 36]
+        let rui: RecipeBookUi = RecipeBookUi.new()
+        rui.open = true
+        let _ = render_cooking_pot_screen(pot, pinv, FdStack.empty(), rb, cat, cfg, mut rui, 10.0f32, 10.0f32)
+        let cab: Container27State = Container27State.new(pos_key(0i32, 1i32, 64i32, 0i32), C27_CABINET, 2u8, fd_hash("oak_cabinet"))
+        let _ = render_container27_screen(cab, pinv, FdStack.empty(), cat, cfg, 10.0f32, 10.0f32)
+        // Spoofed C2S packet when no screen is open must be silently dropped without trapping.
+        let pbuf: [u8; 28] = [0u8; 28]
+        let pn: u64 = encode_c2s(.SlotClick { screen_id: SCREEN_COOKING_POT, pos: pos_key(0i32, 0i32, 64i32, 0i32), slot_idx: 0u16, action: ACT_PICKUP_ALL, arg: 0u8 }, mut pbuf)
+        marrow.sim_push_packet(sim, marrow.channel_hash(FD_CHAN_C2S), 99u32, pbuf[0u64..pn])
+        on_net_c2s()
+        on_world_save()
+        on_world_load()
+        assert marrow.Save.cfg_get(FD_CFG_TRANSIENT_SCREEN, "0") == "0"
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "recipe_book_fill_atomic_and_pot_meal_mcp1" {
+    let rb: FdRecipeBook = FdRecipeBook.new()
+    let cat: FdCatalog = FdCatalog.new()
+    // Find beef_stew index.
+    let bs_idx: u32 = 999u32
+    let i: u64 = 0u64
+    while i < rb.cooking.len() {
+        if rb.cooking[i].id == "beef_stew" {
+            bs_idx = i.to_u32()
+            break
+        }
+        i += 1u64
+    }
+    assert bs_idx < FD_COOKING_RECIPE_COUNT
+
+    let pot: CookingPotState = CookingPotState.new(pos_key(0i32, 0i32, 64i32, 0i32), 2u8)
+    pot.slots[0u64] = FdStack.new(mc_hash("apple"), 3i32, 0u32)
+    let pinv: [FdStack; 36] = [FdStack.empty(); 36]
+    pinv[0u64] = FdStack.new(mc_hash("beef"), 2i32, 0u32)
+    pinv[1u64] = FdStack.new(mc_hash("carrot"), 2i32, 0u32)
+    // Missing potato -> must fail atomically with zero mutation!
+    assert !can_fill_cooking_recipe(rb, bs_idx, pot, pinv)
+    assert !fill_cooking_pot_recipe(mut pot, mut pinv, rb, cat, bs_idx)
+    assert pot.slots[0u64] == FdStack.new(mc_hash("apple"), 3i32, 0u32)
+    assert pinv[0u64].count == 2i32 && pinv[1u64].count == 2i32
+
+    // Add potato + bowl -> succeeds, returns apples to pinv, fills 3 ingredients + 1 bowl!
+    pinv[2u64] = FdStack.new(mc_hash("potato"), 2i32, 0u32)
+    pinv[3u64] = FdStack.new(mc_hash("bowl"), 4i32, 0u32)
+    assert can_fill_cooking_recipe(rb, bs_idx, pot, pinv)
+    assert fill_cooking_pot_recipe(mut pot, mut pinv, rb, cat, bs_idx)
+    let empty_d: [FdStack; 0] = []
+    assert t_count_item_meta(pot.slots, pinv, FdStack.empty(), empty_d, mc_hash("apple"), 0u32) == 3i64
+    assert t_count_item_meta(pot.slots, pinv, FdStack.empty(), empty_d, mc_hash("beef"), 0u32) == 2i64
+    assert t_count_item_meta(pot.slots, pinv, FdStack.empty(), empty_d, mc_hash("carrot"), 0u32) == 2i64
+    assert t_count_item_meta(pot.slots, pinv, FdStack.empty(), empty_d, mc_hash("potato"), 0u32) == 2i64
+    assert t_count_item_meta(pot.slots, pinv, FdStack.empty(), empty_d, mc_hash("bowl"), 0u32) == 4i64
+    assert pot.slots[POT_SLOT_CONTAINER] == FdStack.new(mc_hash("bowl"), 1i32, 0u32)
+    assert match_cooking_recipe(rb, pot_inputs(pot)) == .Some(bs_idx)
+
+    // Portable Cooking Pot MCP1 wrap + save/load round-trip.
+    let meal: FdStack = FdStack.new(fd_hash("beef_stew"), 7i32, 0u32)
+    let .Some((mid, wrapped)) = encode_pot_meal_mcp1(meal, mc_hash("bowl")) else {
+        assert false
+        return
+    }
+    assert mid >= component.BLOOD_META_ID_MIN && mid <= component.BLOOD_META_ID_MAX
+    assert component.has_wrapped_custom_data_mcp1(wrapped.view_of())
+    let w: FdWorld = FdWorld.new()
+    FdWorld.put_pot_meal(mut w, PotMealEntry { meta_id: mid, meal, container_hash: mc_hash("bowl") })
+    let raw: Vec<u8> = encode_world_save(w)
+    let .Some(w2) = decode_world_save(raw.view_of()) else {
+        assert false
+        return
+    }
+    assert FdWorld.find_pot_meal(w2, mid) == .Some(PotMealEntry { meta_id: mid, meal, container_hash: mc_hash("bowl") })
+}
+
+test "cabinet_randomized_conservation_and_heat_rules" {
+    let cat: FdCatalog = FdCatalog.new()
+    let rng: prim.SplitMix64 = prim.SplitMix64.new(0x1234_5678_9ABC_DEF0u64)
+    let c27: [FdStack; 27] = [FdStack.empty(); 27]
+    let pinv: [FdStack; 36] = [FdStack.empty(); 36]
+    let h_cab: u64 = fd_hash("cabbage")
+    let h_egg: u64 = mc_hash("egg")
+    let h_sk: u64 = fd_hash("skillet")
+    c27[0u64] = FdStack.new(h_cab, 50i32, 0u32)
+    pinv[0u64] = FdStack.new(h_cab, 30i32, 0u32)
+    pinv[1u64] = FdStack.new(h_egg, 16i32, 0u32)
+    pinv[2u64] = FdStack.new(h_egg, 9i32, 3u32)
+    pinv[3u64] = FdStack.new(h_sk, 1i32, 88u32)
+    let carried: FdStack = FdStack.empty()
+    let drops: Vec<FdStack> = Vec.new<FdStack>()
+    let step: u32 = 0u32
+    while step < 600u32 {
+        let sidx: u64 = rng.next_range(63u64)
+        let act: u8 = (rng.next_range(9u64) + 1u64).to_u8()
+        let arg: u8 = if act == ACT_HOTBAR_SWAP { rng.next_range(9u64).to_u8() } else { rng.next_range(2u64).to_u8() }
+        let out: ClickOutcome = apply_slot_click(mut c27, mut pinv, mut carried, cat, false, 0u64, sidx, act, arg, false)
+        if !FdStack.is_empty(out.dropped) {
+            drops.push(out.dropped)
+        }
+        step += 1u32
+    }
+    assert t_count_item_meta(c27, pinv, carried, drops.view_of(), h_cab, 0u32) == 80i64
+    assert t_count_item_meta(c27, pinv, carried, drops.view_of(), h_egg, 0u32) == 16i64
+    assert t_count_item_meta(c27, pinv, carried, drops.view_of(), h_egg, 3u32) == 9i64
+    assert t_count_item_meta(c27, pinv, carried, drops.view_of(), h_sk, 88u32) == 1i64
+
+    // Heat source & tray heat source checks.
+    assert is_heat_source_state_name("farmersdelight:stove[facing=north,lit=true]")
+    assert !is_heat_source_state_name("farmersdelight:stove[facing=north,lit=false]")
+    assert is_heat_source_state_name("minecraft:campfire[facing=north,lit=true,signal_fire=false,waterlogged=false]")
+    assert !is_heat_source_state_name("minecraft:campfire[facing=north,lit=false,signal_fire=false,waterlogged=false]")
+    assert is_heat_source_state_name("minecraft:lava_cauldron")
+    assert !is_tray_heat_source_state_name("minecraft:lava_cauldron")
+    assert is_tray_heat_source_state_name("minecraft:lava[level=0]")
+    assert is_heat_conductor_state_name("minecraft:hopper[enabled=true,facing=down]")
+    assert comparator_signal_for_slots(c27, cat) <= 15u8
+}
+
+test "simhost_all_hooks_smoke_and_corrupt_save_guard" {
+    let sim = marrow.sim_new()
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 2.0 })
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_config_reload()
+        // Seed a corrupt save blob -> on_world_load must reject it and refuse to overwrite on save.
+        let junk: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]
+        assert marrow.Save.save_blob(FD_SAVE_KEY_WORLD, junk)
+        on_world_load()
+        on_world_save()
+        let chk: [u8; 8] = [0u8; 8]
+        assert marrow.Save.load_blob(FD_SAVE_KEY_WORLD, mut chk) == 8i64
+        assert chk[0u64] == 1u8 && chk[7u64] == 8u8
+        // Exercise remaining hook entrypoints with empty event context (must never trap).
+        on_player_join()
+        on_chunk_load()
+        on_chunk_gen()
+        on_block_place()
+        on_block_interact()
+        on_block_break()
+        on_item_action()
+        on_combat_damage()
+        on_server_tick()
+        on_client_tick()
+        on_input()
+        on_hud_2d()
+        on_net_c2s()
+        on_net_s2c()
+        on_chunk_unload()
+        on_player_leave()
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}

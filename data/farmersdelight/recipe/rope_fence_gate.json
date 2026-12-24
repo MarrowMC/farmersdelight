@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "/r/",
+    "/r/"
+  ],
+  "key": {
+    "/": "minecraft:stick",
+    "r": "farmersdelight:rope"
+  },
+  "result": {
+    "id": "farmersdelight:rope_fence_gate"
+  }
+}

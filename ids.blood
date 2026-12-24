@@ -1,0 +1,1511 @@
+namespace farmersdelight
+
+// Canonical identifiers, stack/position types, food/compost/fuel/tool tables,
+// and lookup catalog for the unofficial Marrow port of Farmer's Delight 1.3.4.
+
+/// Canonical Minecraft resource namespace and mod ID.
+pub const FD_NS: str = "farmersdelight"
+/// Mod version string matching `marrow.blood`.
+pub const FD_VERSION: str = "0.0.1"
+/// Creative tab path (`farmersdelight:farmersdelight`).
+pub const FD_TAB_PATH: str = "farmersdelight"
+
+/// Total registered blocks in `TBL_BLOCK` (64 non-sign + 68 canvas sign blocks).
+pub const FD_BLOCK_COUNT: u32 = 132u32
+/// Total registered items in `TBL_ITEM` (184 in creative tab + 1 hidden debug item).
+pub const FD_ITEM_COUNT: u32 = 185u32
+/// Total registered sound events in `TBL_SOUND`.
+pub const FD_SOUND_COUNT: u32 = 20u32
+/// Total registered status effects in `TBL_EFFECT`.
+pub const FD_EFFECT_COUNT: u32 = 2u32
+/// Total registered particle types in `TBL_PARTICLE`.
+pub const FD_PARTICLE_COUNT: u32 = 3u32
+/// Total registered entity types in `TBL_ENTITY`.
+pub const FD_ENTITY_COUNT: u32 = 1u32
+/// Total registered enchantments in `TBL_ENCHANTMENT`.
+pub const FD_ENCHANT_COUNT: u32 = 1u32
+/// Total registered damage types in `TBL_DAMAGE_TYPE`.
+pub const FD_DAMAGE_TYPE_COUNT: u32 = 1u32
+
+/// Combined capability mask matching `marrow.blood`.
+/// (WorldRead=1, WorldWrite=2, Input=3, Hud=4, Assets=5, Net=6, Gen=7, Machine=8, Save=12).
+pub const FD_CAPS_MASK: u64 = (1u64 << 1u64)
+    | (1u64 << 2u64)
+    | (1u64 << 3u64)
+    | (1u64 << 4u64)
+    | (1u64 << 5u64)
+    | (1u64 << 6u64)
+    | (1u64 << 7u64)
+    | (1u64 << 8u64)
+    | (1u64 << 12u64)
+
+/// Combined hook mask matching `marrow.blood`.
+pub const FD_HOOKS_MASK: u64 = wire.HOOK_INIT
+    | wire.HOOK_SHUTDOWN
+    | wire.HOOK_SERVER_TICK
+    | wire.HOOK_CLIENT_TICK
+    | wire.HOOK_INPUT
+    | wire.HOOK_HUD_2D
+    | wire.HOOK_BLOCK_PLACE
+    | wire.HOOK_BLOCK_BREAK
+    | wire.HOOK_BLOCK_INTERACT
+    | wire.HOOK_CHUNK_LOAD
+    | wire.HOOK_CHUNK_UNLOAD
+    | wire.HOOK_CHUNK_GEN
+    | wire.HOOK_WORLD_LOAD
+    | wire.HOOK_WORLD_SAVE
+    | wire.HOOK_PLAYER_JOIN
+    | wire.HOOK_PLAYER_LEAVE
+    | wire.HOOK_NET_C2S
+    | wire.HOOK_NET_S2C
+    | wire.HOOK_COMBAT_DAMAGE
+    | wire.HOOK_ITEM_ACTION
+    | wire.HOOK_CONFIG_RELOAD
+
+/// No screen currently open.
+pub const SCREEN_NONE: u16 = 0u16
+/// Cooking Pot container screen ID (9 machine slots + 36 player slots).
+pub const SCREEN_COOKING_POT: u16 = 1u16
+/// Wooden/Nether Cabinet container screen ID (27 slots + 36 player slots).
+pub const SCREEN_CABINET: u16 = 2u16
+/// Wooden/Bamboo Basket container screen ID (27 slots + 36 player slots).
+pub const SCREEN_BASKET: u16 = 3u16
+
+/// C2S channel for container clicks, recipe-book fill, close, and skillet flip.
+pub const FD_CHAN_C2S: str = "farmersdelight:c2s"
+/// S2C channel for screen/workstation sync and rich soil boost particles.
+pub const FD_CHAN_S2C: str = "farmersdelight:s2c"
+/// Shared JEI IPC config key to open a recipe category.
+pub const FD_CFG_JEI_OPEN_CATEGORY: str = "jei.open_category"
+/// Transient (non-persisted) config key prefix marker for active screen diagnostics.
+pub const FD_CFG_TRANSIENT_SCREEN: str = "farmersdelight.__active_screen"
+/// World save blob key (`"FDSAVE01"`).
+pub const FD_SAVE_KEY_WORLD: u64 = 0x4644_5341_5645_3031u64
+/// Invalid component metadata sentinel matching `ComponentInternBridge.META_ID_INVALID`.
+pub const FD_META_INVALID: u32 = 0xFFFF_FFFFu32
+
+/// Event flag: player is sneaking.
+pub const FD_EV_SNEAKING: u32 = 1u32 << 0u32
+/// Event flag: offhand interaction.
+pub const FD_EV_OFFHAND: u32 = 1u32 << 1u32
+/// Event flag: player is in Creative mode.
+pub const FD_EV_CREATIVE: u32 = 1u32 << 2u32
+/// Event flag: block break already committed (for example `/setblock air`).
+pub const FD_EV_COMMITTED: u32 = 1u32 << 3u32
+
+/// Tool category discriminant: not a cutting tool.
+pub const TOOL_NONE: u8 = 0u8
+/// Tool category discriminant: knife (`#c:tools/knife`).
+pub const TOOL_KNIFE: u8 = 1u8
+/// Tool category discriminant: axe (`#minecraft:axes`).
+pub const TOOL_AXE: u8 = 2u8
+/// Tool category discriminant: pickaxe (`#minecraft:pickaxes`).
+pub const TOOL_PICKAXE: u8 = 3u8
+/// Tool category discriminant: shovel (`#minecraft:shovels`).
+pub const TOOL_SHOVEL: u8 = 4u8
+/// Tool category discriminant: hoe (`#minecraft:hoes`).
+pub const TOOL_HOE: u8 = 5u8
+/// Tool category discriminant: shears (`#c:tools/shear`).
+pub const TOOL_SHEARS: u8 = 6u8
+
+/// Cooking Pot recipe book tab: all recipes.
+pub const TAB_ALL: u8 = 0u8
+/// Cooking Pot recipe book tab: meals.
+pub const TAB_MEALS: u8 = 1u8
+/// Cooking Pot recipe book tab: drinks.
+pub const TAB_DRINKS: u8 = 2u8
+/// Cooking Pot recipe book tab: misc.
+pub const TAB_MISC: u8 = 3u8
+
+/// Special consume behavior: none.
+pub const FOOD_SPECIAL_NONE: u8 = 0u8
+/// Special consume behavior: Milk Bottle (clears 1 random milk-curable effect).
+pub const FOOD_SPECIAL_CLEAR_ONE: u8 = 1u8
+/// Special consume behavior: Hot Cocoa (clears 1 random harmful effect).
+pub const FOOD_SPECIAL_CLEAR_HARMFUL: u8 = 2u8
+/// Special consume behavior: Melon Juice (heals 2.0 HP).
+pub const FOOD_SPECIAL_HEAL_2: u8 = 3u8
+/// Special consume behavior: Melon Popsicle (extinguishes fire).
+pub const FOOD_SPECIAL_CLEAR_FIRE: u8 = 4u8
+/// Special consume behavior: Dog Food (feedable to tamed wolves).
+pub const FOOD_SPECIAL_DOG_FOOD: u8 = 5u8
+
+/// Container-27 kind: Cabinet (11 wood/nether variants).
+pub const C27_CABINET: u8 = 0u8
+/// Container-27 kind: Basket (wooden or bamboo, directional item collector).
+pub const C27_BASKET: u8 = 1u8
+
+/// Dimension-qualified block coordinate key.
+@derive(Copy, Eq)
+pub struct PosKey {
+    /// Dimension ID (`0` Overworld, `-1` Nether, `1` End, or custom).
+    pub dim: i32
+    /// Block X coordinate.
+    pub x: i32
+    /// Block Y coordinate.
+    pub y: i32
+    /// Block Z coordinate.
+    pub z: i32
+}
+
+/// Constructs a `PosKey`.
+pub fn pos_key(dim: i32, x: i32, y: i32, z: i32) -> PosKey {
+    PosKey { dim, x, y, z }
+}
+
+/// Compact value-type item stack preserving full 64-bit canonical item hash and `meta_id`.
+@derive(Copy, Eq)
+pub struct FdStack {
+    /// Canonical `xxh64("ns:path", 0)` item hash (`0` when empty).
+    pub item_hash: u64
+    /// Stack count (`0` when empty, positive when occupied).
+    pub count: i32
+    /// Interned `MCP1` component metadata ID (`0` = default/unpatched).
+    pub meta_id: u32
+}
+
+/// Returns an empty `FdStack`.
+pub fn FdStack.empty() -> FdStack {
+    FdStack { item_hash: 0u64, count: 0i32, meta_id: 0u32 }
+}
+
+/// Constructs a normalized `FdStack` (returns empty when `item_hash == 0` or `count <= 0`).
+pub fn FdStack.new(item_hash: u64, count: i32, meta_id: u32) -> FdStack {
+    if item_hash == 0u64 || count <= 0i32 || meta_id == FD_META_INVALID {
+        FdStack.empty()
+    } else {
+        FdStack { item_hash, count, meta_id }
+    }
+}
+
+/// Returns `true` when `s` holds no items.
+pub fn FdStack.is_empty(s: FdStack) -> bool {
+    s.item_hash == 0u64 || s.count <= 0i32
+}
+
+/// Returns `true` when `a` and `b` are both non-empty and share identical item and components.
+pub fn FdStack.same_item_meta(a: FdStack, b: FdStack) -> bool {
+    !FdStack.is_empty(a) && !FdStack.is_empty(b) && a.item_hash == b.item_hash && a.meta_id == b.meta_id
+}
+
+/// Converts a host `marrow.StackHandle` into a normalized `FdStack`.
+pub fn stack_from_handle(sh: marrow.StackHandle) -> FdStack {
+    if marrow.stack_handle_is_empty(sh) || sh.key.bits == 0u64 || sh.amount <= 0i64 {
+        return FdStack.empty()
+    }
+    let cnt: i32 = if sh.amount > 99i64 { 99i32 } else { sh.amount.to_i32() }
+    let mid: u32 = (sh.aux_val & 0xFFFF_FFFFu64).to_u32()
+    FdStack.new(sh.key.bits, cnt, mid)
+}
+
+/// Converts an `FdStack` into a host `marrow.StackHandle`.
+pub fn stack_to_handle(s: FdStack) -> marrow.StackHandle {
+    if FdStack.is_empty(s) {
+        return marrow.stack_handle_empty()
+    }
+    marrow.StackHandle {
+        key: resource.key_from_bits(s.item_hash)
+        amount: s.count.to_i64()
+        aux_val: s.meta_id.to_u64()
+    }
+}
+
+/// Converts an `FdStack` into a `resource.ResourceStack` for `WorldWrite.drop_item`,
+/// preserving `meta_id` via folded 28-bit canonical item key when `meta_id != 0`.
+pub fn stack_to_drop_resource(s: FdStack) -> resource.ResourceStack {
+    if FdStack.is_empty(s) {
+        return resource.stack_empty()
+    }
+    if s.meta_id == 0u32 {
+        return resource.stack_new(resource.key_from_bits(s.item_hash), s.count.to_i64())
+    }
+    let ck: content.CanonicalKey = content.CanonicalKey.new(content.RES_KIND_ITEM, s.item_hash)
+    match content.canonical_to_resource_key_bits(ck, s.meta_id) {
+        .Some(bits) => resource.stack_new(resource.key_from_bits(bits), s.count.to_i64()),
+        .None => resource.stack_new(resource.key_from_bits(s.item_hash), s.count.to_i64()),
+    }
+}
+
+/// Exact upstream food/drink specification for a Farmer's Delight consumable.
+@derive(Copy, Eq)
+pub struct FoodSpec {
+    /// Hunger points restored.
+    pub nutrition: u16
+    /// Saturation modifier (raw saturation = `2 * nutrition * sat_mod`).
+    pub sat_mod: f32
+    /// Eat/drink duration in ticks (`16` fast, `32` normal, `48` kelp roll).
+    pub eat_ticks: u16
+    /// Whether consumable at full hunger.
+    pub always_edible: bool
+    /// Whether this uses the drink animation and sound.
+    pub is_drink: bool
+    /// Canonical hash of the granted status effect (`0` when none).
+    pub effect_hash: u64
+    /// Effect duration in ticks.
+    pub effect_dur: i32
+    /// Zero-based effect amplifier.
+    pub effect_amp: u8
+    /// Effect probability in basis points (`0..=10000`).
+    pub effect_chance_bps: u16
+    /// Returned container item hash (`0` when none, else bowl/glass bottle).
+    pub remainder_hash: u64
+    /// Special consume behavior (`FOOD_SPECIAL_*`).
+    pub special: u8
+}
+
+/// Feast block descriptor.
+@derive(Copy, Eq)
+pub struct FeastSpec {
+    /// Maximum servings (`4`, or `8` for Rice Roll Medley).
+    pub max_servings: u8
+    /// Default serving item hash (`0` for Rice Roll Medley which varies by serving index).
+    pub serving_hash: u64
+    /// Required container item hash (`minecraft:bowl`, or `0` for Rice Roll Medley).
+    pub container_hash: u64
+    /// Whether an empty leftover block stays at `servings = 0`.
+    pub has_leftovers: bool
+    /// Leftover drop item hash when broken or clicked at `servings = 0` (`0` when none).
+    pub leftover_hash: u64
+}
+
+/// Returns the canonical `xxh64("farmersdelight:<path>", 0)` hash.
+pub fn fd_hash(path: str) -> u64 {
+    content.id_hash(FD_NS, path)
+}
+
+/// Returns the canonical `xxh64("minecraft:<path>", 0)` hash.
+pub fn mc_hash(path: str) -> u64 {
+    content.id_hash("minecraft", path)
+}
+
+/// Returns the canonical `xxh64("ns:path", 0)` hash for a full identifier.
+pub fn full_hash(id: str) -> u64 {
+    content.id_hash_full(id)
+}
+
+/// Returns the lowercase Minecraft direction name for a 3D face index (`0..=5`).
+pub fn facing_name(face: u8) -> str {
+    match face {
+        0u8 => "down",
+        1u8 => "up",
+        2u8 => "north",
+        3u8 => "south",
+        4u8 => "west",
+        5u8 => "east",
+        _ => "north",
+    }
+}
+
+/// Returns the opposite 3D face index for `0..=5`.
+pub fn facing_opposite(face: u8) -> u8 {
+    match face {
+        0u8 => 1u8,
+        1u8 => 0u8,
+        2u8 => 3u8,
+        3u8 => 2u8,
+        4u8 => 5u8,
+        5u8 => 4u8,
+        _ => 2u8,
+    }
+}
+
+/// Returns the horizontal clockwise face for `north/south/west/east`.
+pub fn facing_cw(face: u8) -> u8 {
+    match face {
+        2u8 => 5u8,
+        5u8 => 3u8,
+        3u8 => 4u8,
+        4u8 => 2u8,
+        _ => 5u8,
+    }
+}
+
+/// Returns the horizontal counter-clockwise face for `north/south/west/east`.
+pub fn facing_ccw(face: u8) -> u8 {
+    match face {
+        2u8 => 4u8,
+        4u8 => 3u8,
+        3u8 => 5u8,
+        5u8 => 2u8,
+        _ => 4u8,
+    }
+}
+
+/// Returns the unit `(dx, dy, dz)` step for a 3D face index (`0..=5`).
+pub fn facing_step(face: u8) -> (i32, i32, i32) {
+    match face {
+        0u8 => (0i32, -1i32, 0i32),
+        1u8 => (0i32, 1i32, 0i32),
+        2u8 => (0i32, 0i32, -1i32),
+        3u8 => (0i32, 0i32, 1i32),
+        4u8 => (-1i32, 0i32, 0i32),
+        5u8 => (1i32, 0i32, 0i32),
+        _ => (0i32, 0i32, -1i32),
+    }
+}
+
+/// Extracts a `facing=` property from a canonical `ns:path[k=v,...]` block state string.
+pub fn facing_from_state_name(name: str, fallback: u8) -> u8 {
+    if name.contains("facing=north") { 2u8 }
+    else if name.contains("facing=south") { 3u8 }
+    else if name.contains("facing=west") { 4u8 }
+    else if name.contains("facing=east") { 5u8 }
+    else if name.contains("facing=down") { 0u8 }
+    else if name.contains("facing=up") { 1u8 }
+    else { fallback }
+}
+
+/// Returns the horizontal facing opposite a player's yaw (in degrees, Minecraft convention).
+pub fn horizontal_facing_from_yaw_opposite(yaw: f32) -> u8 {
+    if !std.f32.is_finite(yaw) {
+        return 2u8
+    }
+    let y: f32 = yaw % 360.0f32
+    if y < 0.0f32 {
+        y += 360.0f32
+    }
+    // MC yaw: 0=south, 90=west, 180=north, 270=east; return opposite (facing the player).
+    if y >= 315.0f32 || y < 45.0f32 { 2u8 }
+    else if y < 135.0f32 { 5u8 }
+    else if y < 225.0f32 { 3u8 }
+    else { 4u8 }
+}
+
+/// Returns `true` if a canonical block state string provides direct heat per `#farmersdelight:heat_sources`.
+/// Blocks with a `lit=` property only emit heat when `lit=true`.
+pub fn is_heat_source_state_name(name: str) -> bool {
+    if name.starts_with("farmersdelight:stove") {
+        return name.contains("lit=true")
+    }
+    if name.starts_with("minecraft:campfire") || name.starts_with("minecraft:soul_campfire") {
+        return !name.contains("lit=false")
+    }
+    if name.starts_with("minecraft:magma_block")
+        || name.starts_with("minecraft:lava_cauldron")
+        || name.starts_with("minecraft:lava")
+        || name.starts_with("minecraft:fire")
+        || name.starts_with("minecraft:soul_fire")
+    {
+        return true
+    }
+    false
+}
+
+/// Returns `true` if a canonical block state string is in `#farmersdelight:tray_heat_sources`.
+pub fn is_tray_heat_source_state_name(name: str) -> bool {
+    (name == "minecraft:lava" || name.starts_with("minecraft:lava["))
+        || name.starts_with("minecraft:campfire")
+        || name.starts_with("minecraft:soul_campfire")
+        || name.starts_with("minecraft:fire")
+        || name.starts_with("minecraft:soul_fire")
+}
+
+/// Returns `true` if a canonical block state string conducts heat (`#farmersdelight:heat_conductors`).
+pub fn is_heat_conductor_state_name(name: str) -> bool {
+    name.starts_with("minecraft:hopper")
+}
+
+/// Returns `true` if a canonical block state string accelerates Organic Compost.
+pub fn is_compost_activator_state_name(name: str) -> bool {
+    name.starts_with("minecraft:brown_mushroom")
+        || name.starts_with("minecraft:red_mushroom")
+        || name.starts_with("minecraft:podzol")
+        || name.starts_with("minecraft:mycelium")
+        || name.starts_with("farmersdelight:organic_compost")
+        || name.starts_with("farmersdelight:rich_soil")
+        || name.starts_with("farmersdelight:brown_mushroom_colony")
+        || name.starts_with("farmersdelight:red_mushroom_colony")
+}
+
+/// Returns `true` when a block state string contains water (source, flowing, or waterlogged).
+pub fn is_water_state_name(name: str) -> bool {
+    name.starts_with("minecraft:water") || name.contains("waterlogged=true")
+}
+
+/// Returns the serving item hash for `rice_roll_medley_block` at `servings` (`1..=8`).
+pub fn rice_roll_medley_serving(servings: u8) -> u64 {
+    match servings {
+        1u8 => fd_hash("cod_roll"),
+        2u8 => fd_hash("cod_roll"),
+        3u8 => fd_hash("salmon_roll"),
+        4u8 => fd_hash("salmon_roll"),
+        5u8 => fd_hash("salmon_roll"),
+        6u8 => fd_hash("kelp_roll_slice"),
+        7u8 => fd_hash("kelp_roll_slice"),
+        8u8 => fd_hash("kelp_roll_slice"),
+        _ => 0u64,
+    }
+}
+
+/// Precomputed O(1) lookup tables for Farmer's Delight items, foods, tools, compost, and fuels.
+pub struct FdCatalog {
+    /// Canonical hash -> full `"ns:path"` string (all 185 FD items + referenced vanilla items).
+    pub id_by_hash: Map<u64, str>
+    /// Canonical hash -> English display name (used as fallback when host localization is absent).
+    pub name_by_hash: Map<u64, str>
+    /// Canonical hash -> non-64 max stack size.
+    pub max_stack_by_hash: Map<u64, i32>
+    /// Canonical hash -> crafting/cooking remainder container item hash.
+    pub remainder_by_hash: Map<u64, u64>
+    /// Canonical hash -> `FoodSpec`.
+    pub food_by_hash: Map<u64, FoodSpec>
+    /// Canonical hash -> compost chance in basis points (`0..=10000`).
+    pub compost_bps: Map<u64, u16>
+    /// Canonical hash -> furnace fuel burn time in ticks.
+    pub fuel_ticks: Map<u64, u32>
+    /// Canonical hash -> villager breeding food points.
+    pub villager_food: Map<u64, u8>
+    /// Canonical hash -> `TOOL_*` category.
+    pub tool_kind: Map<u64, u8>
+    /// Canonical hash -> cabinet block path (11 entries).
+    pub cabinet_path: Map<u64, str>
+    /// Canonical hash -> pie slice item hash (4 entries).
+    pub pie_slice: Map<u64, u64>
+    /// Canonical hash -> `FeastSpec` (6 entries).
+    pub feast_spec: Map<u64, FeastSpec>
+}
+
+priv fn cat_put_name(mut c: FdCatalog, id: str, name: str) {
+    let h: u64 = content.id_hash_full(id)
+    c.id_by_hash.insert(h, id.clone())
+    c.name_by_hash.insert(h, name.clone())
+}
+
+priv fn cat_put_food(
+    mut c: FdCatalog,
+    path: str,
+    nut: u16,
+    sat: f32,
+    eat: u16,
+    always: bool,
+    drink: bool,
+    eff: str,
+    dur: i32,
+    amp: u8,
+    bps: u16,
+    rem: str,
+    spec: u8,
+    max_s: i32,
+) {
+    let h: u64 = fd_hash(path)
+    let eh: u64 = if eff.is_empty() { 0u64 } else { content.id_hash_full(eff) }
+    let rh: u64 = if rem.is_empty() { 0u64 } else { content.id_hash_full(rem) }
+    c.food_by_hash.insert(h, FoodSpec {
+        nutrition: nut
+        sat_mod: sat
+        eat_ticks: eat
+        always_edible: always
+        is_drink: drink
+        effect_hash: eh
+        effect_dur: dur
+        effect_amp: amp
+        effect_chance_bps: bps
+        remainder_hash: rh
+        special: spec
+    })
+    if rh != 0u64 {
+        c.remainder_by_hash.insert(h, rh)
+    }
+    if max_s != 64i32 {
+        c.max_stack_by_hash.insert(h, max_s)
+    }
+}
+
+priv fn cat_init_fd_names(mut c: FdCatalog) {
+    cat_put_name(mut c, "farmersdelight:stove", "Stove")
+    cat_put_name(mut c, "farmersdelight:cooking_pot", "Cooking Pot")
+    cat_put_name(mut c, "farmersdelight:skillet", "Skillet")
+    cat_put_name(mut c, "farmersdelight:cutting_board", "Cutting Board")
+    cat_put_name(mut c, "farmersdelight:wooden_basket", "Basket")
+    cat_put_name(mut c, "farmersdelight:bamboo_basket", "Bamboo Basket")
+    cat_put_name(mut c, "farmersdelight:carrot_crate", "Carrot Crate")
+    cat_put_name(mut c, "farmersdelight:potato_crate", "Potato Crate")
+    cat_put_name(mut c, "farmersdelight:beetroot_crate", "Beetroot Crate")
+    cat_put_name(mut c, "farmersdelight:cabbage_crate", "Cabbage Crate")
+    cat_put_name(mut c, "farmersdelight:tomato_crate", "Tomato Crate")
+    cat_put_name(mut c, "farmersdelight:onion_crate", "Onion Crate")
+    cat_put_name(mut c, "farmersdelight:rice_bale", "Rice Bale")
+    cat_put_name(mut c, "farmersdelight:rice_bag", "Bag of Rice")
+    cat_put_name(mut c, "farmersdelight:straw_bale", "Straw Bale")
+    cat_put_name(mut c, "farmersdelight:safety_net", "Safety Net")
+    cat_put_name(mut c, "farmersdelight:oak_cabinet", "Oak Cabinet")
+    cat_put_name(mut c, "farmersdelight:spruce_cabinet", "Spruce Cabinet")
+    cat_put_name(mut c, "farmersdelight:birch_cabinet", "Birch Cabinet")
+    cat_put_name(mut c, "farmersdelight:jungle_cabinet", "Jungle Cabinet")
+    cat_put_name(mut c, "farmersdelight:acacia_cabinet", "Acacia Cabinet")
+    cat_put_name(mut c, "farmersdelight:dark_oak_cabinet", "Dark Oak Cabinet")
+    cat_put_name(mut c, "farmersdelight:mangrove_cabinet", "Mangrove Cabinet")
+    cat_put_name(mut c, "farmersdelight:cherry_cabinet", "Cherry Cabinet")
+    cat_put_name(mut c, "farmersdelight:bamboo_cabinet", "Bamboo Cabinet")
+    cat_put_name(mut c, "farmersdelight:crimson_cabinet", "Crimson Cabinet")
+    cat_put_name(mut c, "farmersdelight:warped_cabinet", "Warped Cabinet")
+    cat_put_name(mut c, "farmersdelight:tatami", "Tatami Block")
+    cat_put_name(mut c, "farmersdelight:full_tatami_mat", "Full Tatami Mat")
+    cat_put_name(mut c, "farmersdelight:half_tatami_mat", "Half Tatami Mat")
+    cat_put_name(mut c, "farmersdelight:canvas_rug", "Canvas Rug")
+    cat_put_name(mut c, "farmersdelight:rope_fence", "Rope Fence")
+    cat_put_name(mut c, "farmersdelight:rope_fence_gate", "Rope Fence Gate")
+    cat_put_name(mut c, "farmersdelight:organic_compost", "Organic Compost")
+    cat_put_name(mut c, "farmersdelight:rich_soil", "Rich Soil")
+    cat_put_name(mut c, "farmersdelight:rich_soil_farmland", "Rich Soil Farmland")
+    cat_put_name(mut c, "farmersdelight:rope", "Rope")
+    cat_put_name(mut c, "farmersdelight:canvas_sign", "Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:hanging_canvas_sign", "Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:white_canvas_sign", "White Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:white_hanging_canvas_sign", "White Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:light_gray_canvas_sign", "Light Gray Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:light_gray_hanging_canvas_sign", "Light Gray Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:gray_canvas_sign", "Gray Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:gray_hanging_canvas_sign", "Gray Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:black_canvas_sign", "Black Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:black_hanging_canvas_sign", "Black Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:brown_canvas_sign", "Brown Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:brown_hanging_canvas_sign", "Brown Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:red_canvas_sign", "Red Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:red_hanging_canvas_sign", "Red Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:orange_canvas_sign", "Orange Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:orange_hanging_canvas_sign", "Orange Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:yellow_canvas_sign", "Yellow Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:yellow_hanging_canvas_sign", "Yellow Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:lime_canvas_sign", "Lime Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:lime_hanging_canvas_sign", "Lime Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:green_canvas_sign", "Green Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:green_hanging_canvas_sign", "Green Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:cyan_canvas_sign", "Cyan Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:cyan_hanging_canvas_sign", "Cyan Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:light_blue_canvas_sign", "Light Blue Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:light_blue_hanging_canvas_sign", "Light Blue Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:blue_canvas_sign", "Blue Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:blue_hanging_canvas_sign", "Blue Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:purple_canvas_sign", "Purple Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:purple_hanging_canvas_sign", "Purple Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:magenta_canvas_sign", "Magenta Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:magenta_hanging_canvas_sign", "Magenta Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:pink_canvas_sign", "Pink Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:pink_hanging_canvas_sign", "Pink Hanging Canvas Sign")
+    cat_put_name(mut c, "farmersdelight:flint_knife", "Flint Knife")
+    cat_put_name(mut c, "farmersdelight:iron_knife", "Iron Knife")
+    cat_put_name(mut c, "farmersdelight:diamond_knife", "Diamond Knife")
+    cat_put_name(mut c, "farmersdelight:netherite_knife", "Netherite Knife")
+    cat_put_name(mut c, "farmersdelight:golden_knife", "Golden Knife")
+    cat_put_name(mut c, "farmersdelight:straw", "Straw")
+    cat_put_name(mut c, "farmersdelight:canvas", "Canvas")
+    cat_put_name(mut c, "farmersdelight:tree_bark", "Tree Bark")
+    cat_put_name(mut c, "farmersdelight:sandy_shrub", "Sandy Shrub")
+    cat_put_name(mut c, "farmersdelight:wild_cabbages", "Wild Cabbage")
+    cat_put_name(mut c, "farmersdelight:wild_onions", "Wild Onion")
+    cat_put_name(mut c, "farmersdelight:wild_tomatoes", "Tomato Shrub")
+    cat_put_name(mut c, "farmersdelight:wild_carrots", "Wild Carrot")
+    cat_put_name(mut c, "farmersdelight:wild_potatoes", "Wild Potato")
+    cat_put_name(mut c, "farmersdelight:wild_beetroots", "Sea Beet")
+    cat_put_name(mut c, "farmersdelight:wild_rice", "Wild Rice")
+    cat_put_name(mut c, "farmersdelight:brown_mushroom_colony", "Brown Mushroom Colony")
+    cat_put_name(mut c, "farmersdelight:red_mushroom_colony", "Red Mushroom Colony")
+    cat_put_name(mut c, "farmersdelight:cabbage", "Cabbage")
+    cat_put_name(mut c, "farmersdelight:tomato", "Tomato")
+    cat_put_name(mut c, "farmersdelight:onion", "Onion")
+    cat_put_name(mut c, "farmersdelight:rice_panicle", "Rice Panicle")
+    cat_put_name(mut c, "farmersdelight:rice", "Rice")
+    cat_put_name(mut c, "farmersdelight:cabbage_seeds", "Cabbage Seeds")
+    cat_put_name(mut c, "farmersdelight:tomato_seeds", "Tomato Seeds")
+    cat_put_name(mut c, "farmersdelight:rotten_tomato", "Rotten Tomato")
+    cat_put_name(mut c, "farmersdelight:fried_egg", "Fried Egg")
+    cat_put_name(mut c, "farmersdelight:milk_bottle", "Milk Bottle")
+    cat_put_name(mut c, "farmersdelight:hot_cocoa", "Hot Cocoa")
+    cat_put_name(mut c, "farmersdelight:apple_cider", "Apple Cider")
+    cat_put_name(mut c, "farmersdelight:melon_juice", "Melon Juice")
+    cat_put_name(mut c, "farmersdelight:tomato_sauce", "Tomato Sauce")
+    cat_put_name(mut c, "farmersdelight:wheat_dough", "Wheat Dough")
+    cat_put_name(mut c, "farmersdelight:raw_pasta", "Raw Pasta")
+    cat_put_name(mut c, "farmersdelight:pumpkin_slice", "Pumpkin Slice")
+    cat_put_name(mut c, "farmersdelight:cabbage_leaf", "Cabbage Leaf")
+    cat_put_name(mut c, "farmersdelight:minced_beef", "Minced Beef")
+    cat_put_name(mut c, "farmersdelight:beef_patty", "Beef Patty")
+    cat_put_name(mut c, "farmersdelight:chicken_cuts", "Raw Chicken Cuts")
+    cat_put_name(mut c, "farmersdelight:cooked_chicken_cuts", "Cooked Chicken Cuts")
+    cat_put_name(mut c, "farmersdelight:bacon", "Raw Bacon")
+    cat_put_name(mut c, "farmersdelight:cooked_bacon", "Cooked Bacon")
+    cat_put_name(mut c, "farmersdelight:cod_slice", "Raw Cod Slice")
+    cat_put_name(mut c, "farmersdelight:cooked_cod_slice", "Cooked Cod Slice")
+    cat_put_name(mut c, "farmersdelight:salmon_slice", "Raw Salmon Slice")
+    cat_put_name(mut c, "farmersdelight:cooked_salmon_slice", "Cooked Salmon Slice")
+    cat_put_name(mut c, "farmersdelight:mutton_chops", "Raw Mutton Chops")
+    cat_put_name(mut c, "farmersdelight:cooked_mutton_chops", "Cooked Mutton Chops")
+    cat_put_name(mut c, "farmersdelight:ham", "Ham")
+    cat_put_name(mut c, "farmersdelight:smoked_ham", "Smoked Ham")
+    cat_put_name(mut c, "farmersdelight:pie_crust", "Pie Crust")
+    cat_put_name(mut c, "farmersdelight:apple_pie", "Apple Pie")
+    cat_put_name(mut c, "farmersdelight:sweet_berry_cheesecake", "Sweet Berry Cheesecake")
+    cat_put_name(mut c, "farmersdelight:chocolate_pie", "Chocolate Pie")
+    cat_put_name(mut c, "farmersdelight:cake_slice", "Slice of Cake")
+    cat_put_name(mut c, "farmersdelight:apple_pie_slice", "Slice of Apple Pie")
+    cat_put_name(mut c, "farmersdelight:sweet_berry_cheesecake_slice", "Slice of Sweet Berry Cheesecake")
+    cat_put_name(mut c, "farmersdelight:chocolate_pie_slice", "Slice of Chocolate Pie")
+    cat_put_name(mut c, "farmersdelight:pumpkin_pie_slice", "Slice of Pumpkin Pie")
+    cat_put_name(mut c, "farmersdelight:sweet_berry_cookie", "Sweet Berry Cookie")
+    cat_put_name(mut c, "farmersdelight:honey_cookie", "Honey Cookie")
+    cat_put_name(mut c, "farmersdelight:melon_popsicle", "Melon Popsicle")
+    cat_put_name(mut c, "farmersdelight:glow_berry_custard", "Glow Berry Custard")
+    cat_put_name(mut c, "farmersdelight:fruit_salad", "Fruit Salad")
+    cat_put_name(mut c, "farmersdelight:mixed_salad", "Mixed Salad")
+    cat_put_name(mut c, "farmersdelight:nether_salad", "Nether Salad")
+    cat_put_name(mut c, "farmersdelight:barbecue_stick", "Barbecue on a Stick")
+    cat_put_name(mut c, "farmersdelight:egg_sandwich", "Egg Sandwich")
+    cat_put_name(mut c, "farmersdelight:chicken_sandwich", "Chicken Sandwich")
+    cat_put_name(mut c, "farmersdelight:hamburger", "Hamburger")
+    cat_put_name(mut c, "farmersdelight:bacon_sandwich", "Bacon Sandwich")
+    cat_put_name(mut c, "farmersdelight:mutton_wrap", "Mutton Wrap")
+    cat_put_name(mut c, "farmersdelight:dumplings", "Dumplings")
+    cat_put_name(mut c, "farmersdelight:stuffed_potato", "Stuffed Potato")
+    cat_put_name(mut c, "farmersdelight:cabbage_rolls", "Cabbage Rolls")
+    cat_put_name(mut c, "farmersdelight:salmon_roll", "Salmon Roll")
+    cat_put_name(mut c, "farmersdelight:cod_roll", "Cod Roll")
+    cat_put_name(mut c, "farmersdelight:kelp_roll", "Kelp Roll")
+    cat_put_name(mut c, "farmersdelight:kelp_roll_slice", "Kelp Roll Slice")
+    cat_put_name(mut c, "farmersdelight:cooked_rice", "Cooked Rice")
+    cat_put_name(mut c, "farmersdelight:bone_broth", "Bone Broth")
+    cat_put_name(mut c, "farmersdelight:beef_stew", "Beef Stew")
+    cat_put_name(mut c, "farmersdelight:chicken_soup", "Chicken Soup")
+    cat_put_name(mut c, "farmersdelight:vegetable_soup", "Vegetable Soup")
+    cat_put_name(mut c, "farmersdelight:fish_stew", "Fish Stew")
+    cat_put_name(mut c, "farmersdelight:fried_rice", "Fried Rice")
+    cat_put_name(mut c, "farmersdelight:pumpkin_soup", "Pumpkin Soup")
+    cat_put_name(mut c, "farmersdelight:baked_cod_stew", "Baked Cod Stew")
+    cat_put_name(mut c, "farmersdelight:noodle_soup", "Noodle Soup")
+    cat_put_name(mut c, "farmersdelight:onion_soup", "Onion Soup")
+    cat_put_name(mut c, "farmersdelight:bacon_and_eggs", "Bacon and Eggs")
+    cat_put_name(mut c, "farmersdelight:pasta_with_meatballs", "Pasta with Meatballs")
+    cat_put_name(mut c, "farmersdelight:pasta_with_mutton_chop", "Pasta with Mutton Chop")
+    cat_put_name(mut c, "farmersdelight:mushroom_rice", "Mushroom Rice")
+    cat_put_name(mut c, "farmersdelight:roasted_mutton_chops", "Roasted Mutton Chops")
+    cat_put_name(mut c, "farmersdelight:vegetable_noodles", "Vegetable Noodles")
+    cat_put_name(mut c, "farmersdelight:steak_and_potatoes", "Steak and Potatoes")
+    cat_put_name(mut c, "farmersdelight:ratatouille", "Ratatouille")
+    cat_put_name(mut c, "farmersdelight:squid_ink_pasta", "Squid Ink Pasta")
+    cat_put_name(mut c, "farmersdelight:grilled_salmon", "Grilled Salmon")
+    cat_put_name(mut c, "farmersdelight:roast_chicken_block", "Roast Chicken")
+    cat_put_name(mut c, "farmersdelight:roast_chicken", "Plate of Roast Chicken")
+    cat_put_name(mut c, "farmersdelight:stuffed_pumpkin_block", "Stuffed Pumpkin")
+    cat_put_name(mut c, "farmersdelight:stuffed_pumpkin", "Bowl of Stuffed Pumpkin")
+    cat_put_name(mut c, "farmersdelight:honey_glazed_ham_block", "Honey Glazed Ham")
+    cat_put_name(mut c, "farmersdelight:honey_glazed_ham", "Plate of Honey Glazed Ham")
+    cat_put_name(mut c, "farmersdelight:shepherds_pie_block", "Shepherd's Pie")
+    cat_put_name(mut c, "farmersdelight:shepherds_pie", "Plate of Shepherd's Pie")
+    cat_put_name(mut c, "farmersdelight:gleaming_salad_block", "Gleaming Salad")
+    cat_put_name(mut c, "farmersdelight:gleaming_salad", "Bowl of Gleaming Salad")
+    cat_put_name(mut c, "farmersdelight:rice_roll_medley_block", "Rice Roll Medley")
+    cat_put_name(mut c, "farmersdelight:dog_food", "Dog Food")
+    cat_put_name(mut c, "farmersdelight:horse_feed", "Horse Feed")
+    cat_put_name(mut c, "farmersdelight:debug_pumpkin_pie", "Pumpkin Pie (Debug)")
+}
+
+priv fn cat_init_vanilla_names(mut c: FdCatalog) {
+    cat_put_name(mut c, "minecraft:acacia_boat", "Acacia Boat")
+    cat_put_name(mut c, "minecraft:acacia_button", "Acacia Button")
+    cat_put_name(mut c, "minecraft:acacia_chest_boat", "Acacia Chest Boat")
+    cat_put_name(mut c, "minecraft:acacia_door", "Acacia Door")
+    cat_put_name(mut c, "minecraft:acacia_fence", "Acacia Fence")
+    cat_put_name(mut c, "minecraft:acacia_fence_gate", "Acacia Fence Gate")
+    cat_put_name(mut c, "minecraft:acacia_hanging_sign", "Acacia Hanging Sign")
+    cat_put_name(mut c, "minecraft:acacia_log", "Acacia Log")
+    cat_put_name(mut c, "minecraft:acacia_planks", "Acacia Planks")
+    cat_put_name(mut c, "minecraft:acacia_pressure_plate", "Acacia Pressure Plate")
+    cat_put_name(mut c, "minecraft:acacia_sign", "Acacia Sign")
+    cat_put_name(mut c, "minecraft:acacia_trapdoor", "Acacia Trapdoor")
+    cat_put_name(mut c, "minecraft:acacia_wood", "Acacia Wood")
+    cat_put_name(mut c, "minecraft:allium", "Allium")
+    cat_put_name(mut c, "minecraft:amethyst_block", "Amethyst Block")
+    cat_put_name(mut c, "minecraft:amethyst_shard", "Amethyst Shard")
+    cat_put_name(mut c, "minecraft:apple", "Apple")
+    cat_put_name(mut c, "minecraft:axolotl_bucket", "Axolotl Bucket")
+    cat_put_name(mut c, "minecraft:azure_bluet", "Azure Bluet")
+    cat_put_name(mut c, "minecraft:baked_potato", "Baked Potato")
+    cat_put_name(mut c, "minecraft:bamboo", "Bamboo")
+    cat_put_name(mut c, "minecraft:bamboo_block", "Bamboo Block")
+    cat_put_name(mut c, "minecraft:bamboo_button", "Bamboo Button")
+    cat_put_name(mut c, "minecraft:bamboo_chest_raft", "Bamboo Chest Raft")
+    cat_put_name(mut c, "minecraft:bamboo_door", "Bamboo Door")
+    cat_put_name(mut c, "minecraft:bamboo_fence", "Bamboo Fence")
+    cat_put_name(mut c, "minecraft:bamboo_fence_gate", "Bamboo Fence Gate")
+    cat_put_name(mut c, "minecraft:bamboo_hanging_sign", "Bamboo Hanging Sign")
+    cat_put_name(mut c, "minecraft:bamboo_planks", "Bamboo Planks")
+    cat_put_name(mut c, "minecraft:bamboo_pressure_plate", "Bamboo Pressure Plate")
+    cat_put_name(mut c, "minecraft:bamboo_raft", "Bamboo Raft")
+    cat_put_name(mut c, "minecraft:bamboo_sign", "Bamboo Sign")
+    cat_put_name(mut c, "minecraft:bamboo_trapdoor", "Bamboo Trapdoor")
+    cat_put_name(mut c, "minecraft:beef", "Beef")
+    cat_put_name(mut c, "minecraft:beetroot", "Beetroot")
+    cat_put_name(mut c, "minecraft:beetroot_seeds", "Beetroot Seeds")
+    cat_put_name(mut c, "minecraft:beetroot_soup", "Beetroot Soup")
+    cat_put_name(mut c, "minecraft:birch_boat", "Birch Boat")
+    cat_put_name(mut c, "minecraft:birch_button", "Birch Button")
+    cat_put_name(mut c, "minecraft:birch_chest_boat", "Birch Chest Boat")
+    cat_put_name(mut c, "minecraft:birch_door", "Birch Door")
+    cat_put_name(mut c, "minecraft:birch_fence", "Birch Fence")
+    cat_put_name(mut c, "minecraft:birch_fence_gate", "Birch Fence Gate")
+    cat_put_name(mut c, "minecraft:birch_hanging_sign", "Birch Hanging Sign")
+    cat_put_name(mut c, "minecraft:birch_log", "Birch Log")
+    cat_put_name(mut c, "minecraft:birch_planks", "Birch Planks")
+    cat_put_name(mut c, "minecraft:birch_pressure_plate", "Birch Pressure Plate")
+    cat_put_name(mut c, "minecraft:birch_sign", "Birch Sign")
+    cat_put_name(mut c, "minecraft:birch_trapdoor", "Birch Trapdoor")
+    cat_put_name(mut c, "minecraft:birch_wood", "Birch Wood")
+    cat_put_name(mut c, "minecraft:black_dye", "Black Dye")
+    cat_put_name(mut c, "minecraft:blue_dye", "Blue Dye")
+    cat_put_name(mut c, "minecraft:blue_egg", "Blue Egg")
+    cat_put_name(mut c, "minecraft:blue_orchid", "Blue Orchid")
+    cat_put_name(mut c, "minecraft:bone", "Bone")
+    cat_put_name(mut c, "minecraft:bone_meal", "Bone Meal")
+    cat_put_name(mut c, "minecraft:bowl", "Bowl")
+    cat_put_name(mut c, "minecraft:bread", "Bread")
+    cat_put_name(mut c, "minecraft:brick", "Brick")
+    cat_put_name(mut c, "minecraft:bricks", "Bricks")
+    cat_put_name(mut c, "minecraft:brown_egg", "Brown Egg")
+    cat_put_name(mut c, "minecraft:brown_mushroom", "Brown Mushroom")
+    cat_put_name(mut c, "minecraft:bucket", "Bucket")
+    cat_put_name(mut c, "minecraft:cake", "Cake")
+    cat_put_name(mut c, "minecraft:campfire", "Campfire")
+    cat_put_name(mut c, "minecraft:carrot", "Carrot")
+    cat_put_name(mut c, "minecraft:carved_pumpkin", "Carved Pumpkin")
+    cat_put_name(mut c, "minecraft:cherry_boat", "Cherry Boat")
+    cat_put_name(mut c, "minecraft:cherry_button", "Cherry Button")
+    cat_put_name(mut c, "minecraft:cherry_chest_boat", "Cherry Chest Boat")
+    cat_put_name(mut c, "minecraft:cherry_door", "Cherry Door")
+    cat_put_name(mut c, "minecraft:cherry_fence", "Cherry Fence")
+    cat_put_name(mut c, "minecraft:cherry_fence_gate", "Cherry Fence Gate")
+    cat_put_name(mut c, "minecraft:cherry_hanging_sign", "Cherry Hanging Sign")
+    cat_put_name(mut c, "minecraft:cherry_log", "Cherry Log")
+    cat_put_name(mut c, "minecraft:cherry_planks", "Cherry Planks")
+    cat_put_name(mut c, "minecraft:cherry_pressure_plate", "Cherry Pressure Plate")
+    cat_put_name(mut c, "minecraft:cherry_sign", "Cherry Sign")
+    cat_put_name(mut c, "minecraft:cherry_trapdoor", "Cherry Trapdoor")
+    cat_put_name(mut c, "minecraft:cherry_wood", "Cherry Wood")
+    cat_put_name(mut c, "minecraft:chest", "Chest")
+    cat_put_name(mut c, "minecraft:chest_minecart", "Chest Minecart")
+    cat_put_name(mut c, "minecraft:chicken", "Chicken")
+    cat_put_name(mut c, "minecraft:clay", "Clay")
+    cat_put_name(mut c, "minecraft:clay_ball", "Clay Ball")
+    cat_put_name(mut c, "minecraft:cobbled_deepslate", "Cobbled Deepslate")
+    cat_put_name(mut c, "minecraft:cobblestone", "Cobblestone")
+    cat_put_name(mut c, "minecraft:cocoa_beans", "Cocoa Beans")
+    cat_put_name(mut c, "minecraft:cod", "Cod")
+    cat_put_name(mut c, "minecraft:cod_bucket", "Cod Bucket")
+    cat_put_name(mut c, "minecraft:cooked_beef", "Cooked Beef")
+    cat_put_name(mut c, "minecraft:cooked_chicken", "Cooked Chicken")
+    cat_put_name(mut c, "minecraft:cooked_cod", "Cooked Cod")
+    cat_put_name(mut c, "minecraft:cooked_mutton", "Cooked Mutton")
+    cat_put_name(mut c, "minecraft:cooked_porkchop", "Cooked Porkchop")
+    cat_put_name(mut c, "minecraft:cooked_rabbit", "Cooked Rabbit")
+    cat_put_name(mut c, "minecraft:cooked_salmon", "Cooked Salmon")
+    cat_put_name(mut c, "minecraft:copper_axe", "Copper Axe")
+    cat_put_name(mut c, "minecraft:copper_hoe", "Copper Hoe")
+    cat_put_name(mut c, "minecraft:copper_pickaxe", "Copper Pickaxe")
+    cat_put_name(mut c, "minecraft:copper_shovel", "Copper Shovel")
+    cat_put_name(mut c, "minecraft:cornflower", "Cornflower")
+    cat_put_name(mut c, "minecraft:crimson_button", "Crimson Button")
+    cat_put_name(mut c, "minecraft:crimson_door", "Crimson Door")
+    cat_put_name(mut c, "minecraft:crimson_fence", "Crimson Fence")
+    cat_put_name(mut c, "minecraft:crimson_fence_gate", "Crimson Fence Gate")
+    cat_put_name(mut c, "minecraft:crimson_hanging_sign", "Crimson Hanging Sign")
+    cat_put_name(mut c, "minecraft:crimson_hyphae", "Crimson Hyphae")
+    cat_put_name(mut c, "minecraft:crimson_planks", "Crimson Planks")
+    cat_put_name(mut c, "minecraft:crimson_pressure_plate", "Crimson Pressure Plate")
+    cat_put_name(mut c, "minecraft:crimson_sign", "Crimson Sign")
+    cat_put_name(mut c, "minecraft:crimson_stem", "Crimson Stem")
+    cat_put_name(mut c, "minecraft:crimson_trapdoor", "Crimson Trapdoor")
+    cat_put_name(mut c, "minecraft:dandelion", "Dandelion")
+    cat_put_name(mut c, "minecraft:dark_oak_boat", "Dark Oak Boat")
+    cat_put_name(mut c, "minecraft:dark_oak_button", "Dark Oak Button")
+    cat_put_name(mut c, "minecraft:dark_oak_chest_boat", "Dark Oak Chest Boat")
+    cat_put_name(mut c, "minecraft:dark_oak_door", "Dark Oak Door")
+    cat_put_name(mut c, "minecraft:dark_oak_fence", "Dark Oak Fence")
+    cat_put_name(mut c, "minecraft:dark_oak_fence_gate", "Dark Oak Fence Gate")
+    cat_put_name(mut c, "minecraft:dark_oak_hanging_sign", "Dark Oak Hanging Sign")
+    cat_put_name(mut c, "minecraft:dark_oak_log", "Dark Oak Log")
+    cat_put_name(mut c, "minecraft:dark_oak_planks", "Dark Oak Planks")
+    cat_put_name(mut c, "minecraft:dark_oak_pressure_plate", "Dark Oak Pressure Plate")
+    cat_put_name(mut c, "minecraft:dark_oak_sign", "Dark Oak Sign")
+    cat_put_name(mut c, "minecraft:dark_oak_trapdoor", "Dark Oak Trapdoor")
+    cat_put_name(mut c, "minecraft:dark_oak_wood", "Dark Oak Wood")
+    cat_put_name(mut c, "minecraft:deepslate", "Deepslate")
+    cat_put_name(mut c, "minecraft:diamond_axe", "Diamond Axe")
+    cat_put_name(mut c, "minecraft:diamond_hoe", "Diamond Hoe")
+    cat_put_name(mut c, "minecraft:diamond_pickaxe", "Diamond Pickaxe")
+    cat_put_name(mut c, "minecraft:diamond_shovel", "Diamond Shovel")
+    cat_put_name(mut c, "minecraft:dried_kelp", "Dried Kelp")
+    cat_put_name(mut c, "minecraft:dried_kelp_block", "Dried Kelp Block")
+    cat_put_name(mut c, "minecraft:egg", "Egg")
+    cat_put_name(mut c, "minecraft:emerald", "Emerald")
+    cat_put_name(mut c, "minecraft:experience_bottle", "Experience Bottle")
+    cat_put_name(mut c, "minecraft:fire_charge", "Fire Charge")
+    cat_put_name(mut c, "minecraft:flint", "Flint")
+    cat_put_name(mut c, "minecraft:flint_and_steel", "Flint And Steel")
+    cat_put_name(mut c, "minecraft:furnace", "Furnace")
+    cat_put_name(mut c, "minecraft:furnace_minecart", "Furnace Minecart")
+    cat_put_name(mut c, "minecraft:glass_bottle", "Glass Bottle")
+    cat_put_name(mut c, "minecraft:glow_berries", "Glow Berries")
+    cat_put_name(mut c, "minecraft:glow_lichen", "Glow Lichen")
+    cat_put_name(mut c, "minecraft:golden_axe", "Golden Axe")
+    cat_put_name(mut c, "minecraft:golden_hoe", "Golden Hoe")
+    cat_put_name(mut c, "minecraft:golden_pickaxe", "Golden Pickaxe")
+    cat_put_name(mut c, "minecraft:golden_shovel", "Golden Shovel")
+    cat_put_name(mut c, "minecraft:gravel", "Gravel")
+    cat_put_name(mut c, "minecraft:green_dye", "Green Dye")
+    cat_put_name(mut c, "minecraft:hanging_roots", "Hanging Roots")
+    cat_put_name(mut c, "minecraft:honey_bottle", "Honey Bottle")
+    cat_put_name(mut c, "minecraft:hopper", "Hopper")
+    cat_put_name(mut c, "minecraft:hopper_minecart", "Hopper Minecart")
+    cat_put_name(mut c, "minecraft:ink_sac", "Ink Sac")
+    cat_put_name(mut c, "minecraft:iron_axe", "Iron Axe")
+    cat_put_name(mut c, "minecraft:iron_hoe", "Iron Hoe")
+    cat_put_name(mut c, "minecraft:iron_ingot", "Iron Ingot")
+    cat_put_name(mut c, "minecraft:iron_nugget", "Iron Nugget")
+    cat_put_name(mut c, "minecraft:iron_pickaxe", "Iron Pickaxe")
+    cat_put_name(mut c, "minecraft:iron_shovel", "Iron Shovel")
+    cat_put_name(mut c, "minecraft:jungle_boat", "Jungle Boat")
+    cat_put_name(mut c, "minecraft:jungle_button", "Jungle Button")
+    cat_put_name(mut c, "minecraft:jungle_chest_boat", "Jungle Chest Boat")
+    cat_put_name(mut c, "minecraft:jungle_door", "Jungle Door")
+    cat_put_name(mut c, "minecraft:jungle_fence", "Jungle Fence")
+    cat_put_name(mut c, "minecraft:jungle_fence_gate", "Jungle Fence Gate")
+    cat_put_name(mut c, "minecraft:jungle_hanging_sign", "Jungle Hanging Sign")
+    cat_put_name(mut c, "minecraft:jungle_log", "Jungle Log")
+    cat_put_name(mut c, "minecraft:jungle_planks", "Jungle Planks")
+    cat_put_name(mut c, "minecraft:jungle_pressure_plate", "Jungle Pressure Plate")
+    cat_put_name(mut c, "minecraft:jungle_sign", "Jungle Sign")
+    cat_put_name(mut c, "minecraft:jungle_trapdoor", "Jungle Trapdoor")
+    cat_put_name(mut c, "minecraft:jungle_wood", "Jungle Wood")
+    cat_put_name(mut c, "minecraft:kelp", "Kelp")
+    cat_put_name(mut c, "minecraft:lava_bucket", "Lava Bucket")
+    cat_put_name(mut c, "minecraft:leather", "Leather")
+    cat_put_name(mut c, "minecraft:leather_boots", "Leather Boots")
+    cat_put_name(mut c, "minecraft:leather_chestplate", "Leather Chestplate")
+    cat_put_name(mut c, "minecraft:leather_helmet", "Leather Helmet")
+    cat_put_name(mut c, "minecraft:leather_horse_armor", "Leather Horse Armor")
+    cat_put_name(mut c, "minecraft:leather_leggings", "Leather Leggings")
+    cat_put_name(mut c, "minecraft:light_blue_dye", "Light Blue Dye")
+    cat_put_name(mut c, "minecraft:light_gray_dye", "Light Gray Dye")
+    cat_put_name(mut c, "minecraft:lily_of_the_valley", "Lily Of The Valley")
+    cat_put_name(mut c, "minecraft:lime_dye", "Lime Dye")
+    cat_put_name(mut c, "minecraft:lingering_potion", "Lingering Potion")
+    cat_put_name(mut c, "minecraft:magenta_dye", "Magenta Dye")
+    cat_put_name(mut c, "minecraft:magma_block", "Magma Block")
+    cat_put_name(mut c, "minecraft:mangrove_boat", "Mangrove Boat")
+    cat_put_name(mut c, "minecraft:mangrove_button", "Mangrove Button")
+    cat_put_name(mut c, "minecraft:mangrove_chest_boat", "Mangrove Chest Boat")
+    cat_put_name(mut c, "minecraft:mangrove_door", "Mangrove Door")
+    cat_put_name(mut c, "minecraft:mangrove_fence", "Mangrove Fence")
+    cat_put_name(mut c, "minecraft:mangrove_fence_gate", "Mangrove Fence Gate")
+    cat_put_name(mut c, "minecraft:mangrove_hanging_sign", "Mangrove Hanging Sign")
+    cat_put_name(mut c, "minecraft:mangrove_log", "Mangrove Log")
+    cat_put_name(mut c, "minecraft:mangrove_planks", "Mangrove Planks")
+    cat_put_name(mut c, "minecraft:mangrove_pressure_plate", "Mangrove Pressure Plate")
+    cat_put_name(mut c, "minecraft:mangrove_sign", "Mangrove Sign")
+    cat_put_name(mut c, "minecraft:mangrove_trapdoor", "Mangrove Trapdoor")
+    cat_put_name(mut c, "minecraft:mangrove_wood", "Mangrove Wood")
+    cat_put_name(mut c, "minecraft:melon", "Melon")
+    cat_put_name(mut c, "minecraft:melon_slice", "Melon Slice")
+    cat_put_name(mut c, "minecraft:milk_bucket", "Milk Bucket")
+    cat_put_name(mut c, "minecraft:minecart", "Minecart")
+    cat_put_name(mut c, "minecraft:mushroom_stew", "Mushroom Stew")
+    cat_put_name(mut c, "minecraft:mutton", "Mutton")
+    cat_put_name(mut c, "minecraft:nether_brick", "Nether Brick")
+    cat_put_name(mut c, "minecraft:nether_bricks", "Nether Bricks")
+    cat_put_name(mut c, "minecraft:netherite_axe", "Netherite Axe")
+    cat_put_name(mut c, "minecraft:netherite_hoe", "Netherite Hoe")
+    cat_put_name(mut c, "minecraft:netherite_pickaxe", "Netherite Pickaxe")
+    cat_put_name(mut c, "minecraft:netherite_shovel", "Netherite Shovel")
+    cat_put_name(mut c, "minecraft:oak_boat", "Oak Boat")
+    cat_put_name(mut c, "minecraft:oak_button", "Oak Button")
+    cat_put_name(mut c, "minecraft:oak_chest_boat", "Oak Chest Boat")
+    cat_put_name(mut c, "minecraft:oak_door", "Oak Door")
+    cat_put_name(mut c, "minecraft:oak_fence", "Oak Fence")
+    cat_put_name(mut c, "minecraft:oak_fence_gate", "Oak Fence Gate")
+    cat_put_name(mut c, "minecraft:oak_hanging_sign", "Oak Hanging Sign")
+    cat_put_name(mut c, "minecraft:oak_log", "Oak Log")
+    cat_put_name(mut c, "minecraft:oak_planks", "Oak Planks")
+    cat_put_name(mut c, "minecraft:oak_pressure_plate", "Oak Pressure Plate")
+    cat_put_name(mut c, "minecraft:oak_sign", "Oak Sign")
+    cat_put_name(mut c, "minecraft:oak_trapdoor", "Oak Trapdoor")
+    cat_put_name(mut c, "minecraft:oak_wood", "Oak Wood")
+    cat_put_name(mut c, "minecraft:orange_dye", "Orange Dye")
+    cat_put_name(mut c, "minecraft:orange_tulip", "Orange Tulip")
+    cat_put_name(mut c, "minecraft:oxeye_daisy", "Oxeye Daisy")
+    cat_put_name(mut c, "minecraft:pink_dye", "Pink Dye")
+    cat_put_name(mut c, "minecraft:pink_tulip", "Pink Tulip")
+    cat_put_name(mut c, "minecraft:poppy", "Poppy")
+    cat_put_name(mut c, "minecraft:porkchop", "Porkchop")
+    cat_put_name(mut c, "minecraft:potato", "Potato")
+    cat_put_name(mut c, "minecraft:potion", "Potion")
+    cat_put_name(mut c, "minecraft:powder_snow_bucket", "Powder Snow Bucket")
+    cat_put_name(mut c, "minecraft:pufferfish_bucket", "Pufferfish Bucket")
+    cat_put_name(mut c, "minecraft:pumpkin", "Pumpkin")
+    cat_put_name(mut c, "minecraft:pumpkin_pie", "Pumpkin Pie")
+    cat_put_name(mut c, "minecraft:pumpkin_seeds", "Pumpkin Seeds")
+    cat_put_name(mut c, "minecraft:purple_dye", "Purple Dye")
+    cat_put_name(mut c, "minecraft:quartz", "Quartz")
+    cat_put_name(mut c, "minecraft:quartz_block", "Quartz Block")
+    cat_put_name(mut c, "minecraft:rabbit", "Rabbit")
+    cat_put_name(mut c, "minecraft:rabbit_stew", "Rabbit Stew")
+    cat_put_name(mut c, "minecraft:red_dye", "Red Dye")
+    cat_put_name(mut c, "minecraft:red_mushroom", "Red Mushroom")
+    cat_put_name(mut c, "minecraft:red_tulip", "Red Tulip")
+    cat_put_name(mut c, "minecraft:rotten_flesh", "Rotten Flesh")
+    cat_put_name(mut c, "minecraft:saddle", "Saddle")
+    cat_put_name(mut c, "minecraft:salmon", "Salmon")
+    cat_put_name(mut c, "minecraft:salmon_bucket", "Salmon Bucket")
+    cat_put_name(mut c, "minecraft:shears", "Shears")
+    cat_put_name(mut c, "minecraft:soul_campfire", "Soul Campfire")
+    cat_put_name(mut c, "minecraft:splash_potion", "Splash Potion")
+    cat_put_name(mut c, "minecraft:spruce_boat", "Spruce Boat")
+    cat_put_name(mut c, "minecraft:spruce_button", "Spruce Button")
+    cat_put_name(mut c, "minecraft:spruce_chest_boat", "Spruce Chest Boat")
+    cat_put_name(mut c, "minecraft:spruce_door", "Spruce Door")
+    cat_put_name(mut c, "minecraft:spruce_fence", "Spruce Fence")
+    cat_put_name(mut c, "minecraft:spruce_fence_gate", "Spruce Fence Gate")
+    cat_put_name(mut c, "minecraft:spruce_hanging_sign", "Spruce Hanging Sign")
+    cat_put_name(mut c, "minecraft:spruce_log", "Spruce Log")
+    cat_put_name(mut c, "minecraft:spruce_planks", "Spruce Planks")
+    cat_put_name(mut c, "minecraft:spruce_pressure_plate", "Spruce Pressure Plate")
+    cat_put_name(mut c, "minecraft:spruce_sign", "Spruce Sign")
+    cat_put_name(mut c, "minecraft:spruce_trapdoor", "Spruce Trapdoor")
+    cat_put_name(mut c, "minecraft:spruce_wood", "Spruce Wood")
+    cat_put_name(mut c, "minecraft:stick", "Stick")
+    cat_put_name(mut c, "minecraft:stone", "Stone")
+    cat_put_name(mut c, "minecraft:stone_axe", "Stone Axe")
+    cat_put_name(mut c, "minecraft:stone_hoe", "Stone Hoe")
+    cat_put_name(mut c, "minecraft:stone_pickaxe", "Stone Pickaxe")
+    cat_put_name(mut c, "minecraft:stone_shovel", "Stone Shovel")
+    cat_put_name(mut c, "minecraft:stripped_acacia_log", "Stripped Acacia Log")
+    cat_put_name(mut c, "minecraft:stripped_acacia_wood", "Stripped Acacia Wood")
+    cat_put_name(mut c, "minecraft:stripped_bamboo_block", "Stripped Bamboo Block")
+    cat_put_name(mut c, "minecraft:stripped_birch_log", "Stripped Birch Log")
+    cat_put_name(mut c, "minecraft:stripped_birch_wood", "Stripped Birch Wood")
+    cat_put_name(mut c, "minecraft:stripped_cherry_log", "Stripped Cherry Log")
+    cat_put_name(mut c, "minecraft:stripped_cherry_wood", "Stripped Cherry Wood")
+    cat_put_name(mut c, "minecraft:stripped_crimson_hyphae", "Stripped Crimson Hyphae")
+    cat_put_name(mut c, "minecraft:stripped_crimson_stem", "Stripped Crimson Stem")
+    cat_put_name(mut c, "minecraft:stripped_dark_oak_log", "Stripped Dark Oak Log")
+    cat_put_name(mut c, "minecraft:stripped_dark_oak_wood", "Stripped Dark Oak Wood")
+    cat_put_name(mut c, "minecraft:stripped_jungle_log", "Stripped Jungle Log")
+    cat_put_name(mut c, "minecraft:stripped_jungle_wood", "Stripped Jungle Wood")
+    cat_put_name(mut c, "minecraft:stripped_mangrove_log", "Stripped Mangrove Log")
+    cat_put_name(mut c, "minecraft:stripped_mangrove_wood", "Stripped Mangrove Wood")
+    cat_put_name(mut c, "minecraft:stripped_oak_log", "Stripped Oak Log")
+    cat_put_name(mut c, "minecraft:stripped_oak_wood", "Stripped Oak Wood")
+    cat_put_name(mut c, "minecraft:stripped_spruce_log", "Stripped Spruce Log")
+    cat_put_name(mut c, "minecraft:stripped_spruce_wood", "Stripped Spruce Wood")
+    cat_put_name(mut c, "minecraft:stripped_warped_hyphae", "Stripped Warped Hyphae")
+    cat_put_name(mut c, "minecraft:stripped_warped_stem", "Stripped Warped Stem")
+    cat_put_name(mut c, "minecraft:sugar", "Sugar")
+    cat_put_name(mut c, "minecraft:suspicious_stew", "Suspicious Stew")
+    cat_put_name(mut c, "minecraft:sweet_berries", "Sweet Berries")
+    cat_put_name(mut c, "minecraft:tnt", "Tnt")
+    cat_put_name(mut c, "minecraft:tnt_minecart", "Tnt Minecart")
+    cat_put_name(mut c, "minecraft:torchflower", "Torchflower")
+    cat_put_name(mut c, "minecraft:tropical_fish_bucket", "Tropical Fish Bucket")
+    cat_put_name(mut c, "minecraft:warped_button", "Warped Button")
+    cat_put_name(mut c, "minecraft:warped_door", "Warped Door")
+    cat_put_name(mut c, "minecraft:warped_fence", "Warped Fence")
+    cat_put_name(mut c, "minecraft:warped_fence_gate", "Warped Fence Gate")
+    cat_put_name(mut c, "minecraft:warped_hanging_sign", "Warped Hanging Sign")
+    cat_put_name(mut c, "minecraft:warped_hyphae", "Warped Hyphae")
+    cat_put_name(mut c, "minecraft:warped_planks", "Warped Planks")
+    cat_put_name(mut c, "minecraft:warped_pressure_plate", "Warped Pressure Plate")
+    cat_put_name(mut c, "minecraft:warped_sign", "Warped Sign")
+    cat_put_name(mut c, "minecraft:warped_stem", "Warped Stem")
+    cat_put_name(mut c, "minecraft:warped_trapdoor", "Warped Trapdoor")
+    cat_put_name(mut c, "minecraft:water_bucket", "Water Bucket")
+    cat_put_name(mut c, "minecraft:wheat", "Wheat")
+    cat_put_name(mut c, "minecraft:wheat_seeds", "Wheat Seeds")
+    cat_put_name(mut c, "minecraft:white_dye", "White Dye")
+    cat_put_name(mut c, "minecraft:white_tulip", "White Tulip")
+    cat_put_name(mut c, "minecraft:wither_rose", "Wither Rose")
+    cat_put_name(mut c, "minecraft:wooden_axe", "Wooden Axe")
+    cat_put_name(mut c, "minecraft:wooden_hoe", "Wooden Hoe")
+    cat_put_name(mut c, "minecraft:wooden_pickaxe", "Wooden Pickaxe")
+    cat_put_name(mut c, "minecraft:wooden_shovel", "Wooden Shovel")
+    cat_put_name(mut c, "minecraft:yellow_dye", "Yellow Dye")
+}
+
+priv fn cat_init_foods(mut c: FdCatalog) {
+    cat_put_food(mut c, "cabbage", 2u16, 0.4f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "tomato", 1u16, 0.3f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "onion", 2u16, 0.4f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "milk_bottle", 0u16, 0.0f32, 32u16, true, true, "", 0i32, 0u8, 0u16, "minecraft:glass_bottle", 1u8, 16i32)
+    cat_put_food(mut c, "hot_cocoa", 0u16, 0.0f32, 32u16, true, true, "", 0i32, 0u8, 0u16, "minecraft:glass_bottle", 2u8, 16i32)
+    cat_put_food(mut c, "apple_cider", 0u16, 0.0f32, 32u16, true, true, "minecraft:absorption", 1200i32, 0u8, 10000u16, "minecraft:glass_bottle", 0u8, 16i32)
+    cat_put_food(mut c, "melon_juice", 0u16, 0.0f32, 32u16, true, true, "", 0i32, 0u8, 0u16, "minecraft:glass_bottle", 3u8, 16i32)
+    cat_put_food(mut c, "fried_egg", 4u16, 0.4f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "tomato_sauce", 4u16, 0.4f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "minecraft:bowl", 0u8, 64i32)
+    cat_put_food(mut c, "wheat_dough", 2u16, 0.3f32, 32u16, false, false, "minecraft:hunger", 600i32, 0u8, 3000u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "raw_pasta", 2u16, 0.3f32, 32u16, false, false, "minecraft:hunger", 600i32, 0u8, 3000u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "pie_crust", 2u16, 0.2f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "pumpkin_slice", 3u16, 0.3f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cabbage_leaf", 1u16, 0.4f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "minced_beef", 2u16, 0.3f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "beef_patty", 4u16, 0.8f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "chicken_cuts", 1u16, 0.3f32, 16u16, false, false, "minecraft:hunger", 600i32, 0u8, 3000u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cooked_chicken_cuts", 3u16, 0.6f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "bacon", 2u16, 0.3f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cooked_bacon", 4u16, 0.8f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cod_slice", 1u16, 0.1f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cooked_cod_slice", 3u16, 0.5f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "salmon_slice", 1u16, 0.1f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cooked_salmon_slice", 3u16, 0.8f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "mutton_chops", 1u16, 0.3f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cooked_mutton_chops", 3u16, 0.8f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "ham", 5u16, 0.3f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "smoked_ham", 10u16, 0.8f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cake_slice", 2u16, 0.1f32, 16u16, false, false, "minecraft:speed", 400i32, 0u8, 10000u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "apple_pie_slice", 3u16, 0.3f32, 16u16, false, false, "minecraft:speed", 600i32, 0u8, 10000u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "sweet_berry_cheesecake_slice", 3u16, 0.3f32, 16u16, false, false, "minecraft:speed", 600i32, 0u8, 10000u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "chocolate_pie_slice", 3u16, 0.3f32, 16u16, false, false, "minecraft:speed", 600i32, 0u8, 10000u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "pumpkin_pie_slice", 3u16, 0.3f32, 16u16, false, false, "minecraft:speed", 600i32, 0u8, 10000u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "sweet_berry_cookie", 2u16, 0.1f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "honey_cookie", 2u16, 0.1f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "melon_popsicle", 3u16, 0.2f32, 16u16, true, false, "", 0i32, 0u8, 0u16, "", 4u8, 64i32)
+    cat_put_food(mut c, "glow_berry_custard", 7u16, 0.6f32, 32u16, true, false, "minecraft:glowing", 100i32, 0u8, 10000u16, "minecraft:glass_bottle", 0u8, 16i32)
+    cat_put_food(mut c, "fruit_salad", 6u16, 0.6f32, 32u16, false, false, "minecraft:regeneration", 100i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "mixed_salad", 6u16, 0.6f32, 32u16, false, false, "minecraft:regeneration", 100i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "nether_salad", 5u16, 0.4f32, 32u16, false, false, "minecraft:nausea", 240i32, 0u8, 3000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "barbecue_stick", 8u16, 0.9f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "egg_sandwich", 8u16, 0.8f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "chicken_sandwich", 10u16, 0.8f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "hamburger", 11u16, 0.8f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "bacon_sandwich", 10u16, 0.8f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "mutton_wrap", 10u16, 0.8f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "dumplings", 8u16, 0.8f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "stuffed_potato", 10u16, 0.7f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cabbage_rolls", 5u16, 0.5f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "salmon_roll", 7u16, 0.6f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cod_roll", 7u16, 0.6f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "kelp_roll", 12u16, 0.5f32, 48u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "kelp_roll_slice", 6u16, 0.5f32, 16u16, false, false, "", 0i32, 0u8, 0u16, "", 0u8, 64i32)
+    cat_put_food(mut c, "cooked_rice", 6u16, 0.4f32, 32u16, false, false, "farmersdelight:nourishment", 600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "bone_broth", 8u16, 0.7f32, 32u16, false, true, "farmersdelight:nourishment", 1200i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "beef_stew", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "chicken_soup", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "vegetable_soup", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "fish_stew", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "fried_rice", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "pumpkin_soup", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "baked_cod_stew", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "noodle_soup", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "onion_soup", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "bacon_and_eggs", 10u16, 0.6f32, 32u16, false, false, "farmersdelight:nourishment", 1200i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "pasta_with_meatballs", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "pasta_with_mutton_chop", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "mushroom_rice", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "roasted_mutton_chops", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "vegetable_noodles", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "steak_and_potatoes", 12u16, 0.8f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "ratatouille", 10u16, 0.6f32, 32u16, false, false, "farmersdelight:nourishment", 1200i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "squid_ink_pasta", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "grilled_salmon", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 3600i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "roast_chicken", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "stuffed_pumpkin", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "honey_glazed_ham", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "shepherds_pie", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "gleaming_salad", 14u16, 0.75f32, 32u16, false, false, "farmersdelight:nourishment", 6000i32, 0u8, 10000u16, "minecraft:bowl", 0u8, 16i32)
+    cat_put_food(mut c, "dog_food", 4u16, 0.2f32, 32u16, false, false, "", 0i32, 0u8, 0u16, "minecraft:bowl", 5u8, 16i32)
+}
+
+priv fn cat_init_meta(mut c: FdCatalog) {
+    c.max_stack_by_hash.insert(fd_hash("cooking_pot"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("diamond_knife"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("flint_knife"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("gleaming_salad_block"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("golden_knife"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("honey_glazed_ham_block"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("iron_knife"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("netherite_knife"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("rice_roll_medley_block"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("roast_chicken_block"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("shepherds_pie_block"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("skillet"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("stuffed_pumpkin_block"), 1i32)
+    c.max_stack_by_hash.insert(fd_hash("black_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("black_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("blue_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("blue_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("brown_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("brown_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("cyan_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("cyan_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("gray_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("gray_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("green_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("green_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("horse_feed"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("light_blue_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("light_blue_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("light_gray_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("light_gray_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("lime_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("lime_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("magenta_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("magenta_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("orange_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("orange_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("pink_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("pink_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("purple_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("purple_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("red_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("red_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("rotten_tomato"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("white_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("white_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("yellow_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(fd_hash("yellow_hanging_canvas_sign"), 16i32)
+    c.max_stack_by_hash.insert(mc_hash("water_bucket"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("milk_bucket"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("lava_bucket"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("powder_snow_bucket"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("axolotl_bucket"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("cod_bucket"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("pufferfish_bucket"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("salmon_bucket"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("tropical_fish_bucket"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("mushroom_stew"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("beetroot_soup"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("rabbit_stew"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("suspicious_stew"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("potion"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("splash_potion"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("lingering_potion"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("cake"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("flint_and_steel"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("shears"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("saddle"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("leather_helmet"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("leather_chestplate"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("leather_leggings"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("leather_boots"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("wooden_axe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("stone_axe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("copper_axe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("iron_axe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("golden_axe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("diamond_axe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("netherite_axe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("wooden_pickaxe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("stone_pickaxe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("copper_pickaxe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("iron_pickaxe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("golden_pickaxe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("diamond_pickaxe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("netherite_pickaxe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("wooden_shovel"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("stone_shovel"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("copper_shovel"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("iron_shovel"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("golden_shovel"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("diamond_shovel"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("netherite_shovel"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("wooden_hoe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("stone_hoe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("copper_hoe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("iron_hoe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("golden_hoe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("diamond_hoe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("netherite_hoe"), 1i32)
+    c.max_stack_by_hash.insert(mc_hash("bucket"), 16i32)
+    c.max_stack_by_hash.insert(mc_hash("egg"), 16i32)
+    c.max_stack_by_hash.insert(mc_hash("blue_egg"), 16i32)
+    c.max_stack_by_hash.insert(mc_hash("brown_egg"), 16i32)
+    c.max_stack_by_hash.insert(mc_hash("honey_bottle"), 16i32)
+    c.max_stack_by_hash.insert(mc_hash("snowball"), 16i32)
+    c.max_stack_by_hash.insert(mc_hash("ender_pearl"), 16i32)
+    c.remainder_by_hash.insert(mc_hash("water_bucket"), mc_hash("bucket"))
+    c.remainder_by_hash.insert(mc_hash("milk_bucket"), mc_hash("bucket"))
+    c.remainder_by_hash.insert(mc_hash("lava_bucket"), mc_hash("bucket"))
+    c.remainder_by_hash.insert(mc_hash("powder_snow_bucket"), mc_hash("bucket"))
+    c.remainder_by_hash.insert(mc_hash("axolotl_bucket"), mc_hash("bucket"))
+    c.remainder_by_hash.insert(mc_hash("cod_bucket"), mc_hash("bucket"))
+    c.remainder_by_hash.insert(mc_hash("pufferfish_bucket"), mc_hash("bucket"))
+    c.remainder_by_hash.insert(mc_hash("salmon_bucket"), mc_hash("bucket"))
+    c.remainder_by_hash.insert(mc_hash("tropical_fish_bucket"), mc_hash("bucket"))
+    c.remainder_by_hash.insert(mc_hash("suspicious_stew"), mc_hash("bowl"))
+    c.remainder_by_hash.insert(mc_hash("mushroom_stew"), mc_hash("bowl"))
+    c.remainder_by_hash.insert(mc_hash("rabbit_stew"), mc_hash("bowl"))
+    c.remainder_by_hash.insert(mc_hash("beetroot_soup"), mc_hash("bowl"))
+    c.remainder_by_hash.insert(mc_hash("potion"), mc_hash("glass_bottle"))
+    c.remainder_by_hash.insert(mc_hash("splash_potion"), mc_hash("glass_bottle"))
+    c.remainder_by_hash.insert(mc_hash("lingering_potion"), mc_hash("glass_bottle"))
+    c.remainder_by_hash.insert(mc_hash("experience_bottle"), mc_hash("glass_bottle"))
+    c.remainder_by_hash.insert(mc_hash("honey_bottle"), mc_hash("glass_bottle"))
+    c.compost_bps.insert(full_hash("farmersdelight:apple_pie"), 10000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:apple_pie_slice"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:brown_mushroom_colony"), 10000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:cabbage"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:cabbage_leaf"), 5000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:cabbage_seeds"), 3000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:cake_slice"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:chocolate_pie"), 10000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:chocolate_pie_slice"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:dumplings"), 10000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:honey_cookie"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:kelp_roll"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:kelp_roll_slice"), 5000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:onion"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:pie_crust"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:pumpkin_slice"), 5000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:raw_pasta"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:red_mushroom_colony"), 10000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:rice"), 3000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:rice_bale"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:rice_panicle"), 3000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:rotten_tomato"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:sandy_shrub"), 3000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:straw"), 3000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:stuffed_pumpkin_block"), 10000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:sweet_berry_cheesecake"), 10000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:sweet_berry_cheesecake_slice"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:sweet_berry_cookie"), 8500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:tomato"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:tomato_seeds"), 3000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:tree_bark"), 3000u16)
+    c.compost_bps.insert(full_hash("farmersdelight:wild_beetroots"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:wild_cabbages"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:wild_carrots"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:wild_onions"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:wild_potatoes"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:wild_rice"), 6500u16)
+    c.compost_bps.insert(full_hash("farmersdelight:wild_tomatoes"), 6500u16)
+    c.fuel_ticks.insert(fd_hash("oak_cabinet"), 300u32)
+    c.fuel_ticks.insert(fd_hash("spruce_cabinet"), 300u32)
+    c.fuel_ticks.insert(fd_hash("birch_cabinet"), 300u32)
+    c.fuel_ticks.insert(fd_hash("jungle_cabinet"), 300u32)
+    c.fuel_ticks.insert(fd_hash("acacia_cabinet"), 300u32)
+    c.fuel_ticks.insert(fd_hash("dark_oak_cabinet"), 300u32)
+    c.fuel_ticks.insert(fd_hash("mangrove_cabinet"), 300u32)
+    c.fuel_ticks.insert(fd_hash("cherry_cabinet"), 300u32)
+    c.fuel_ticks.insert(fd_hash("bamboo_cabinet"), 300u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:bamboo_basket"), 300u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:canvas"), 400u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:canvas_rug"), 200u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:cutting_board"), 200u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:full_tatami_mat"), 200u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:half_tatami_mat"), 100u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:rope"), 200u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:rope_fence"), 200u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:rope_fence_gate"), 200u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:safety_net"), 200u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:straw"), 100u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:straw_bale"), 1000u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:tatami"), 400u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:tree_bark"), 200u32)
+    c.fuel_ticks.insert(full_hash("farmersdelight:wooden_basket"), 300u32)
+    c.villager_food.insert(fd_hash("cabbage"), 1u8)
+    c.villager_food.insert(fd_hash("tomato"), 1u8)
+    c.villager_food.insert(fd_hash("onion"), 1u8)
+    c.villager_food.insert(fd_hash("rice"), 2u8)
+    c.tool_kind.insert(fd_hash("flint_knife"), TOOL_KNIFE)
+    c.tool_kind.insert(fd_hash("iron_knife"), TOOL_KNIFE)
+    c.tool_kind.insert(fd_hash("diamond_knife"), TOOL_KNIFE)
+    c.tool_kind.insert(fd_hash("netherite_knife"), TOOL_KNIFE)
+    c.tool_kind.insert(fd_hash("golden_knife"), TOOL_KNIFE)
+    c.tool_kind.insert(mc_hash("wooden_axe"), TOOL_AXE)
+    c.tool_kind.insert(mc_hash("wooden_pickaxe"), TOOL_PICKAXE)
+    c.tool_kind.insert(mc_hash("wooden_shovel"), TOOL_SHOVEL)
+    c.tool_kind.insert(mc_hash("wooden_hoe"), TOOL_HOE)
+    c.tool_kind.insert(mc_hash("stone_axe"), TOOL_AXE)
+    c.tool_kind.insert(mc_hash("stone_pickaxe"), TOOL_PICKAXE)
+    c.tool_kind.insert(mc_hash("stone_shovel"), TOOL_SHOVEL)
+    c.tool_kind.insert(mc_hash("stone_hoe"), TOOL_HOE)
+    c.tool_kind.insert(mc_hash("copper_axe"), TOOL_AXE)
+    c.tool_kind.insert(mc_hash("copper_pickaxe"), TOOL_PICKAXE)
+    c.tool_kind.insert(mc_hash("copper_shovel"), TOOL_SHOVEL)
+    c.tool_kind.insert(mc_hash("copper_hoe"), TOOL_HOE)
+    c.tool_kind.insert(mc_hash("iron_axe"), TOOL_AXE)
+    c.tool_kind.insert(mc_hash("iron_pickaxe"), TOOL_PICKAXE)
+    c.tool_kind.insert(mc_hash("iron_shovel"), TOOL_SHOVEL)
+    c.tool_kind.insert(mc_hash("iron_hoe"), TOOL_HOE)
+    c.tool_kind.insert(mc_hash("golden_axe"), TOOL_AXE)
+    c.tool_kind.insert(mc_hash("golden_pickaxe"), TOOL_PICKAXE)
+    c.tool_kind.insert(mc_hash("golden_shovel"), TOOL_SHOVEL)
+    c.tool_kind.insert(mc_hash("golden_hoe"), TOOL_HOE)
+    c.tool_kind.insert(mc_hash("diamond_axe"), TOOL_AXE)
+    c.tool_kind.insert(mc_hash("diamond_pickaxe"), TOOL_PICKAXE)
+    c.tool_kind.insert(mc_hash("diamond_shovel"), TOOL_SHOVEL)
+    c.tool_kind.insert(mc_hash("diamond_hoe"), TOOL_HOE)
+    c.tool_kind.insert(mc_hash("netherite_axe"), TOOL_AXE)
+    c.tool_kind.insert(mc_hash("netherite_pickaxe"), TOOL_PICKAXE)
+    c.tool_kind.insert(mc_hash("netherite_shovel"), TOOL_SHOVEL)
+    c.tool_kind.insert(mc_hash("netherite_hoe"), TOOL_HOE)
+    c.tool_kind.insert(mc_hash("shears"), TOOL_SHEARS)
+    c.cabinet_path.insert(fd_hash("oak_cabinet"), "oak_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("spruce_cabinet"), "spruce_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("birch_cabinet"), "birch_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("jungle_cabinet"), "jungle_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("acacia_cabinet"), "acacia_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("dark_oak_cabinet"), "dark_oak_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("mangrove_cabinet"), "mangrove_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("cherry_cabinet"), "cherry_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("bamboo_cabinet"), "bamboo_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("crimson_cabinet"), "crimson_cabinet".clone())
+    c.cabinet_path.insert(fd_hash("warped_cabinet"), "warped_cabinet".clone())
+    c.pie_slice.insert(fd_hash("apple_pie"), fd_hash("apple_pie_slice"))
+    c.pie_slice.insert(fd_hash("sweet_berry_cheesecake"), fd_hash("sweet_berry_cheesecake_slice"))
+    c.pie_slice.insert(fd_hash("chocolate_pie"), fd_hash("chocolate_pie_slice"))
+    c.pie_slice.insert(fd_hash("pumpkin_pie"), fd_hash("pumpkin_pie_slice"))
+    let bowl: u64 = mc_hash("bowl")
+    c.feast_spec.insert(fd_hash("roast_chicken_block"), FeastSpec { max_servings: 4u8, serving_hash: fd_hash("roast_chicken"), container_hash: bowl, has_leftovers: true, leftover_hash: mc_hash("bone_meal") })
+    c.feast_spec.insert(fd_hash("stuffed_pumpkin_block"), FeastSpec { max_servings: 4u8, serving_hash: fd_hash("stuffed_pumpkin"), container_hash: bowl, has_leftovers: false, leftover_hash: 0u64 })
+    c.feast_spec.insert(fd_hash("honey_glazed_ham_block"), FeastSpec { max_servings: 4u8, serving_hash: fd_hash("honey_glazed_ham"), container_hash: bowl, has_leftovers: true, leftover_hash: mc_hash("bone") })
+    c.feast_spec.insert(fd_hash("shepherds_pie_block"), FeastSpec { max_servings: 4u8, serving_hash: fd_hash("shepherds_pie"), container_hash: bowl, has_leftovers: true, leftover_hash: bowl })
+    c.feast_spec.insert(fd_hash("gleaming_salad_block"), FeastSpec { max_servings: 4u8, serving_hash: fd_hash("gleaming_salad"), container_hash: bowl, has_leftovers: true, leftover_hash: bowl })
+    c.feast_spec.insert(fd_hash("rice_roll_medley_block"), FeastSpec { max_servings: 8u8, serving_hash: 0u64, container_hash: 0u64, has_leftovers: true, leftover_hash: bowl })
+}
+
+/// Builds the complete `FdCatalog` once at mod initialization.
+pub fn FdCatalog.new() -> FdCatalog {
+    let c: FdCatalog = FdCatalog {
+        id_by_hash: Map.new<u64, str>()
+        name_by_hash: Map.new<u64, str>()
+        max_stack_by_hash: Map.new<u64, i32>()
+        remainder_by_hash: Map.new<u64, u64>()
+        food_by_hash: Map.new<u64, FoodSpec>()
+        compost_bps: Map.new<u64, u16>()
+        fuel_ticks: Map.new<u64, u32>()
+        villager_food: Map.new<u64, u8>()
+        tool_kind: Map.new<u64, u8>()
+        cabinet_path: Map.new<u64, str>()
+        pie_slice: Map.new<u64, u64>()
+        feast_spec: Map.new<u64, FeastSpec>()
+    }
+    cat_init_fd_names(mut c)
+    cat_init_vanilla_names(mut c)
+    cat_init_foods(mut c)
+    cat_init_meta(mut c)
+    move c
+}
+
+/// Returns the known max stack size for `item_hash` (defaults to `64`).
+pub fn FdCatalog.max_stack(c: FdCatalog, item_hash: u64) -> i32 {
+    match c.max_stack_by_hash.lookup(item_hash) {
+        .Some(v) => v,
+        .None => 64i32,
+    }
+}
+
+/// Returns the crafting/cooking remainder container hash for `item_hash`, or `0`.
+pub fn FdCatalog.remainder(c: FdCatalog, item_hash: u64) -> u64 {
+    match c.remainder_by_hash.lookup(item_hash) {
+        .Some(v) => v,
+        .None => 0u64,
+    }
+}
+
+/// Returns the `TOOL_*` category for `item_hash`.
+pub fn FdCatalog.tool_of(c: FdCatalog, item_hash: u64) -> u8 {
+    match c.tool_kind.lookup(item_hash) {
+        .Some(v) => v,
+        .None => TOOL_NONE,
+    }
+}
+
+/// Returns `true` when `item_hash` is a Farmer's Delight knife.
+pub fn FdCatalog.is_knife(c: FdCatalog, item_hash: u64) -> bool {
+    FdCatalog.tool_of(c, item_hash) == TOOL_KNIFE
+}
+
+/// Returns `true` when `block_hash` is one of the 11 cabinet blocks.
+pub fn FdCatalog.is_cabinet(c: FdCatalog, block_hash: u64) -> bool {
+    c.cabinet_path.contains(block_hash)
+}
+
+/// Returns `true` when `block_hash` is `wooden_basket` or `bamboo_basket`.
+pub fn is_basket_hash(block_hash: u64) -> bool {
+    block_hash == fd_hash("wooden_basket") || block_hash == fd_hash("bamboo_basket")
+}
+
+/// Returns the full `"ns:path"` string for `item_hash`, or `""` if unknown.
+pub fn FdCatalog.item_id(c: FdCatalog, item_hash: u64) -> str {
+    match c.id_by_hash.lookup(item_hash) {
+        .Some(s) => s,
+        .None => "".clone(),
+    }
+}
+
+/// Returns the display name for `item_hash`, or `""` if unknown.
+pub fn FdCatalog.item_name(c: FdCatalog, item_hash: u64) -> str {
+    match c.name_by_hash.lookup(item_hash) {
+        .Some(s) => s,
+        .None => "".clone(),
+    }
+}
+
+/// Converts an `FdStack` into a `marrow.ItemView` for `marrow.Ui` rendering.
+pub fn FdCatalog.to_item_view(c: FdCatalog, s: FdStack) -> marrow.ItemView {
+    if FdStack.is_empty(s) {
+        return marrow.item_view_empty()
+    }
+    marrow.ItemView {
+        id: FdCatalog.item_id(c, s.item_hash)
+        nbt_hash: s.meta_id.to_u64()
+        count: s.count.to_u32()
+        max_damage: 0u32
+        damage: 0u32
+        cooldown01: 0.0f32
+        glint: false
+        is_fluid: false
+        key: s.item_hash
+        count_i64: s.count.to_i64()
+    }
+}
+
+/// Formats a human-readable tooltip effect line for a `FoodSpec`, or `""` if none.
+pub fn food_effect_tooltip_line(spec: FoodSpec) -> str {
+    if spec.special == FOOD_SPECIAL_CLEAR_ONE {
+        return "Clears 1 Effect".clone()
+    }
+    if spec.special == FOOD_SPECIAL_CLEAR_HARMFUL {
+        return "Clears 1 Harmful Effect".clone()
+    }
+    if spec.special == FOOD_SPECIAL_HEAL_2 {
+        return "Minor Instant Health".clone()
+    }
+    if spec.special == FOOD_SPECIAL_CLEAR_FIRE {
+        return "Extinguishes Fire".clone()
+    }
+    if spec.special == FOOD_SPECIAL_DOG_FOOD {
+        return "When fed to a tamed Wolf: Speed, Strength, Resistance (05:00)".clone()
+    }
+    if spec.effect_hash == 0u64 || spec.effect_dur <= 0i32 {
+        return "".clone()
+    }
+    let name: str = if spec.effect_hash == fd_hash("nourishment") {
+        "Nourishment"
+    } else if spec.effect_hash == fd_hash("comfort") {
+        "Comfort"
+    } else if spec.effect_hash == mc_hash("speed") {
+        "Speed"
+    } else if spec.effect_hash == mc_hash("regeneration") {
+        "Regeneration"
+    } else if spec.effect_hash == mc_hash("absorption") {
+        "Absorption"
+    } else if spec.effect_hash == mc_hash("glowing") {
+        "Glowing"
+    } else if spec.effect_hash == mc_hash("hunger") {
+        "Hunger"
+    } else if spec.effect_hash == mc_hash("nausea") {
+        "Nausea"
+    } else {
+        "Effect"
+    }
+    let secs: u64 = (spec.effect_dur / 20i32).to_u64()
+    let mins: u64 = secs / 60u64
+    let rem: u64 = secs % 60u64
+    let pad: str = if rem < 10u64 { "0" } else { "" }
+    if spec.effect_chance_bps < 10000u16 {
+        let pct: u64 = (spec.effect_chance_bps / 100u16).to_u64()
+        "${name} (${mins}:${pad}${rem}, ${pct}%)"
+    } else {
+        "${name} (${mins}:${pad}${rem})"
+    }
+}

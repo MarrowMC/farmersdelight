@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "farmersdelight:salmon_slice",
+    "farmersdelight:salmon_slice",
+    "farmersdelight:cooked_rice"
+  ],
+  "result": {
+    "id": "farmersdelight:salmon_roll",
+    "count": 2
+  }
+}

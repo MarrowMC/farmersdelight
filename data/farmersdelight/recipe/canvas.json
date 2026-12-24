@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "group": "fd_canvas",
+  "pattern": [
+    "##",
+    "##"
+  ],
+  "key": {
+    "#": "farmersdelight:straw"
+  },
+  "result": {
+    "id": "farmersdelight:canvas"
+  }
+}

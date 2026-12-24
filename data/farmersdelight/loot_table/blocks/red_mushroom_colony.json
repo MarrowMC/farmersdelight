@@ -1,0 +1,115 @@
+{
+  "type": "minecraft:block",
+  "modifier": {
+    "type": "minecraft:explosion_decay"
+  },
+  "pools": [
+    {
+      "entries": [
+        {
+          "type": "minecraft:alternatives",
+          "children": [
+            {
+              "type": "minecraft:item",
+              "name": "minecraft:red_mushroom",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "farmersdelight:red_mushroom_colony",
+                "state": {
+                  "age": "0"
+                }
+              },
+              "modifier": {
+                "count": 2,
+                "type": "minecraft:set_count"
+              }
+            },
+            {
+              "type": "minecraft:item",
+              "name": "minecraft:red_mushroom",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "farmersdelight:red_mushroom_colony",
+                "state": {
+                  "age": "1"
+                }
+              },
+              "modifier": {
+                "count": 3,
+                "type": "minecraft:set_count"
+              }
+            },
+            {
+              "type": "minecraft:item",
+              "name": "minecraft:red_mushroom",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "farmersdelight:red_mushroom_colony",
+                "state": {
+                  "age": "2"
+                }
+              },
+              "modifier": {
+                "count": 4,
+                "type": "minecraft:set_count"
+              }
+            },
+            {
+              "type": "minecraft:item",
+              "name": "minecraft:red_mushroom",
+              "condition": {
+                "type": "minecraft:all_of",
+                "terms": [
+                  {
+                    "type": "minecraft:inverted",
+                    "term": {
+                      "type": "minecraft:match_tool",
+                      "predicate": {
+                        "items": "#c:tools/shear"
+                      }
+                    }
+                  },
+                  {
+                    "type": "minecraft:match_block",
+                    "blocks": "farmersdelight:red_mushroom_colony",
+                    "state": {
+                      "age": "3"
+                    }
+                  }
+                ]
+              },
+              "modifier": {
+                "count": 5,
+                "type": "minecraft:set_count"
+              }
+            },
+            {
+              "type": "minecraft:item",
+              "name": "farmersdelight:red_mushroom_colony",
+              "condition": {
+                "type": "minecraft:all_of",
+                "terms": [
+                  {
+                    "type": "minecraft:match_tool",
+                    "predicate": {
+                      "items": "#c:tools/shear"
+                    }
+                  },
+                  {
+                    "type": "minecraft:match_block",
+                    "blocks": "farmersdelight:red_mushroom_colony",
+                    "state": {
+                      "age": "3"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "farmersdelight:blocks/red_mushroom_colony"
+}

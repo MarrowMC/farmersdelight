@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "group": "fd_tatami",
+  "pattern": [
+    "cs",
+    "sc"
+  ],
+  "key": {
+    "c": "farmersdelight:canvas",
+    "s": "farmersdelight:straw"
+  },
+  "result": {
+    "id": "farmersdelight:tatami",
+    "count": 2
+  }
+}

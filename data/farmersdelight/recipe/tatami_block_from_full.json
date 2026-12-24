@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "group": "fd_tatami",
+  "ingredients": [
+    "farmersdelight:full_tatami_mat",
+    "farmersdelight:full_tatami_mat"
+  ],
+  "result": {
+    "id": "farmersdelight:tatami"
+  }
+}

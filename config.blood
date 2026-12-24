@@ -1,0 +1,143 @@
+namespace farmersdelight
+
+// All 23 upstream Farmer's Delight 1.3.4 configuration options (20 common, 3 client).
+// Persisted via `marrow.Save.cfg_get` / `cfg_set` under `farmersdelight.<key>`.
+// Never stores transient UI state such as active screens.
+
+/// Complete Farmer's Delight runtime configuration matching upstream `Configuration.java`.
+pub struct FdConfig {
+    /// Whether Novice and Apprentice Farmer villagers buy Farmer's Delight crops.
+    pub enable_farmer_fd_trades: bool
+    /// Whether the Wandering Trader sells Farmer's Delight seeds and plantables.
+    pub enable_wandering_trader_fd_trades: bool
+    /// Whether players can reel rope from bottom to top by sneak-using with an empty hand.
+    pub enable_rope_reeling: bool
+    /// Comma-separated dye color names whose Canvas Signs default to white text.
+    pub canvas_sign_dark_backgrounds: str
+    /// Chance in `[0.0, 1.0]` of Rich Soil giving a bone-meal boost on random tick.
+    pub rich_soil_boost_chance: f32
+    /// Whether tomato vines climb any block in `#farmersdelight:ropes`.
+    pub enable_tomato_vine_climbing_tagged_ropes: bool
+    /// Block ID left behind when a rope-mounted tomato vine breaks.
+    pub default_tomato_vine_rope: str
+    /// Whether the Cooking Pot screen shows the toggleable Recipe Book button.
+    pub enable_cooking_pot_recipe_book: bool
+    /// Whether 3x3 storage crates for vanilla crops are enabled.
+    pub enable_vanilla_crop_crates: bool
+    /// Extra chance in `[0.0, 1.0]` per Fortune level for bonus Cutting Board outputs.
+    pub cutting_board_fortune_bonus: f32
+    /// Whether vanilla soups and stews grant Nourishment when consumed.
+    pub enable_vanilla_soup_extra_effects: bool
+    /// Whether vanilla Rabbit Stew receives buffed food stats (14 nutrition, 0.75 sat mod).
+    pub enable_rabbit_stew_buff: bool
+    /// Whether placing vanilla Pumpkin Pie as a block requires sneaking.
+    pub enable_pumpkin_pie_sneak_to_place: bool
+    /// Whether Dispensers facing a Cutting Board operate it using stored tools.
+    pub enable_cutting_board_dispenser: bool
+    /// Whether listed vanilla soup items stack to 16.
+    pub enable_stackable_soup_items: bool
+    /// Comma-separated vanilla soup item IDs affected by `enable_stackable_soup_items`.
+    pub soup_item_list: str
+    /// Whether Farmer's Delight bonus loot pools are added to vanilla chests.
+    pub generate_fd_chest_loot: bool
+    /// Whether Compost Heap structures generate in vanilla villages.
+    pub generate_village_compost_heaps: bool
+    /// Whether Farmer's Delight crops replace some crops in village farm plots.
+    pub generate_fd_crops_on_village_farms: bool
+    /// Whether breaking a hanging tomato vine restores its backing rope block.
+    pub enable_tomato_rope_permanence: bool
+    /// Client: show the gilded hunger-bar overlay while Nourishment is active.
+    pub enable_nourishment_hunger_overlay: bool
+    /// Client: show the health-bar overlay while Comfort is active.
+    pub enable_comfort_health_overlay: bool
+    /// Client: show food-effect lines on food and drink tooltips.
+    pub enable_food_effect_tooltip: bool
+}
+
+/// Returns the exact upstream Farmer's Delight 1.3.4 default configuration.
+pub fn FdConfig.defaults() -> FdConfig {
+    FdConfig {
+        enable_farmer_fd_trades: true
+        enable_wandering_trader_fd_trades: true
+        enable_rope_reeling: true
+        canvas_sign_dark_backgrounds: "gray,purple,blue,brown,green,red,black".clone()
+        rich_soil_boost_chance: 0.2f32
+        enable_tomato_vine_climbing_tagged_ropes: true
+        default_tomato_vine_rope: "farmersdelight:rope".clone()
+        enable_cooking_pot_recipe_book: true
+        enable_vanilla_crop_crates: true
+        cutting_board_fortune_bonus: 0.1f32
+        enable_vanilla_soup_extra_effects: true
+        enable_rabbit_stew_buff: true
+        enable_pumpkin_pie_sneak_to_place: false
+        enable_cutting_board_dispenser: true
+        enable_stackable_soup_items: true
+        soup_item_list: "minecraft:mushroom_stew,minecraft:beetroot_soup,minecraft:rabbit_stew".clone()
+        generate_fd_chest_loot: true
+        generate_village_compost_heaps: true
+        generate_fd_crops_on_village_farms: true
+        enable_tomato_rope_permanence: true
+        enable_nourishment_hunger_overlay: true
+        enable_comfort_health_overlay: true
+        enable_food_effect_tooltip: true
+    }
+}
+
+priv fn cfg_clamp01(v: f32, fallback: f32) -> f32 {
+    if !std.f32.is_finite(v) {
+        return fallback
+    }
+    if v < 0.0f32 {
+        0.0f32
+    } else if v > 1.0f32 {
+        1.0f32
+    } else {
+        v
+    }
+}
+
+/// Loads and clamps all Farmer's Delight configuration options from `marrow.Save`.
+pub fn load_fd_config() -> FdConfig needs { marrow.Save } {
+    let d: FdConfig = FdConfig.defaults()
+    FdConfig {
+        enable_farmer_fd_trades: marrow.cfg_bool("farmersdelight.enableFarmerFDTrades", d.enable_farmer_fd_trades)
+        enable_wandering_trader_fd_trades: marrow.cfg_bool("farmersdelight.enableWanderingTraderFDTrades", d.enable_wandering_trader_fd_trades)
+        enable_rope_reeling: marrow.cfg_bool("farmersdelight.enableRopeReeling", d.enable_rope_reeling)
+        canvas_sign_dark_backgrounds: marrow.Save.cfg_get("farmersdelight.canvasSignDarkBackgroundList", d.canvas_sign_dark_backgrounds)
+        rich_soil_boost_chance: cfg_clamp01(marrow.cfg_f32("farmersdelight.richSoilBoostChance", d.rich_soil_boost_chance), 0.2f32)
+        enable_tomato_vine_climbing_tagged_ropes: marrow.cfg_bool("farmersdelight.enableTomatoVineClimbingTaggedRopes", d.enable_tomato_vine_climbing_tagged_ropes)
+        default_tomato_vine_rope: marrow.Save.cfg_get("farmersdelight.defaultTomatoVineRope", d.default_tomato_vine_rope)
+        enable_cooking_pot_recipe_book: marrow.cfg_bool("farmersdelight.enableCookingPotRecipeBook", d.enable_cooking_pot_recipe_book)
+        enable_vanilla_crop_crates: marrow.cfg_bool("farmersdelight.enableVanillaCropCrates", d.enable_vanilla_crop_crates)
+        cutting_board_fortune_bonus: cfg_clamp01(marrow.cfg_f32("farmersdelight.cuttingBoardFortuneBonus", d.cutting_board_fortune_bonus), 0.1f32)
+        enable_vanilla_soup_extra_effects: marrow.cfg_bool("farmersdelight.enableVanillaSoupExtraEffects", d.enable_vanilla_soup_extra_effects)
+        enable_rabbit_stew_buff: marrow.cfg_bool("farmersdelight.enableRabbitStewBuff", d.enable_rabbit_stew_buff)
+        enable_pumpkin_pie_sneak_to_place: marrow.cfg_bool("farmersdelight.enablePumpkinPieSneakToPlace", d.enable_pumpkin_pie_sneak_to_place)
+        enable_cutting_board_dispenser: marrow.cfg_bool("farmersdelight.enableCuttingBoardDispenserBehavior", d.enable_cutting_board_dispenser)
+        enable_stackable_soup_items: marrow.cfg_bool("farmersdelight.enableStackableSoupItems", d.enable_stackable_soup_items)
+        soup_item_list: marrow.Save.cfg_get("farmersdelight.soupItemList", d.soup_item_list)
+        generate_fd_chest_loot: marrow.cfg_bool("farmersdelight.generateFDChestLoot", d.generate_fd_chest_loot)
+        generate_village_compost_heaps: marrow.cfg_bool("farmersdelight.generateVillageCompostHeaps", d.generate_village_compost_heaps)
+        generate_fd_crops_on_village_farms: marrow.cfg_bool("farmersdelight.generateFDCropsOnVillageFarms", d.generate_fd_crops_on_village_farms)
+        enable_tomato_rope_permanence: marrow.cfg_bool("farmersdelight.enableTomatoRopePermanence", d.enable_tomato_rope_permanence)
+        enable_nourishment_hunger_overlay: marrow.cfg_bool("farmersdelight.enableNourishmentHungerOverlay", d.enable_nourishment_hunger_overlay)
+        enable_comfort_health_overlay: marrow.cfg_bool("farmersdelight.enableComfortHealthOverlay", d.enable_comfort_health_overlay)
+        enable_food_effect_tooltip: marrow.cfg_bool("farmersdelight.enableFoodEffectTooltip", d.enable_food_effect_tooltip)
+    }
+}
+
+/// Returns `true` when `dye_name` appears in `cfg.canvas_sign_dark_backgrounds`.
+pub fn is_dark_canvas_sign_color(cfg: FdConfig, dye_name: str) -> bool {
+    if dye_name.is_empty() {
+        return false
+    }
+    let parts: Vec<str> = cfg.canvas_sign_dark_backgrounds.split(",")
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if parts[i].trim() == dye_name {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}

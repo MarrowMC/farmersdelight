@@ -1,0 +1,2102 @@
+namespace farmersdelight
+
+// Pure, deterministic simulation, strictly conserving container click logic,
+// binary save/load (`FDSV` v1), and bounded `NetC2s`/`NetS2c` packet codecs.
+// Hot tick functions perform zero heap allocations.
+
+/// Cooking Pot input slot count (`0..=5`).
+pub const POT_INPUT_SLOTS: u64 = 6u64
+/// Cooking Pot meal display slot index (holds up to 64 servings, read-only to cursor).
+pub const POT_SLOT_MEAL: u64 = 6u64
+/// Cooking Pot serving container input slot index.
+pub const POT_SLOT_CONTAINER: u64 = 7u64
+/// Cooking Pot served output slot index (extract-only, awards stored XP).
+pub const POT_SLOT_OUTPUT: u64 = 8u64
+/// Total Cooking Pot inventory slots.
+pub const POT_TOTAL_SLOTS: u64 = 9u64
+/// Maximum servings stored inside a Cooking Pot's meal display slot.
+pub const POT_MEAL_MAX_STACK: i32 = 64i32
+/// Total Stove grilling slots.
+pub const STOVE_SLOTS: u64 = 6u64
+/// Total Cabinet and Basket inventory slots.
+pub const C27_SLOTS: u64 = 27u64
+/// Player main + hotbar inventory slot count (`0..=8` hotbar, `9..=35` main).
+pub const PLAYER_INV_SLOTS: u64 = 36u64
+/// Player offhand slot index in `WorldRead.player_slot_get`.
+pub const PLAYER_OFFHAND_SLOT: u16 = 40u16
+/// Maximum reach distance squared (8.0 blocks) for server-authoritative GUI actions.
+pub const MAX_GUI_REACH_SQ: f64 = 64.0
+/// Maximum saved records per workstation kind (guards against corrupt/oversized blobs).
+pub const MAX_SAVED_PER_KIND: u32 = 16384u32
+/// Save blob magic (`"FDSV"` little-endian).
+pub const SAVE_MAGIC: u32 = 0x5653_4446u32
+/// Save blob format version.
+pub const SAVE_VERSION: u32 = 1u32
+/// Save blob header byte size.
+pub const SAVE_HEADER_BYTES: u64 = 24u64
+/// Network packet magic (`"FD"`).
+pub const NET_MAGIC: u16 = 0x4446u16
+/// Network packet protocol version.
+pub const NET_VERSION: u8 = 1u8
+
+/// Cooking Pot support state: none.
+pub const SUPPORT_NONE: u8 = 0u8
+/// Cooking Pot support state: hanging handle.
+pub const SUPPORT_HANDLE: u8 = 1u8
+/// Cooking Pot / Skillet support state: tray over campfire/fire/lava.
+pub const SUPPORT_TRAY: u8 = 2u8
+
+/// Soil/crop entry kind: Organic Compost (`stage` = `0..=7`).
+pub const SC_COMPOST: u8 = 0u8
+/// Soil/crop entry kind: Rich Soil.
+pub const SC_RICH_SOIL: u8 = 1u8
+/// Soil/crop entry kind: Rich Soil Farmland (`stage` = moisture `0..=7`).
+pub const SC_RICH_FARMLAND: u8 = 2u8
+/// Soil/crop entry kind: Crop or Mushroom Colony (`stage` = age).
+pub const SC_CROP: u8 = 3u8
+
+/// Wire code for `SlotAction` inside `FdC2s.SlotClick`.
+pub const ACT_NONE: u8 = 0u8
+/// Wire code: `PickupAll`.
+pub const ACT_PICKUP_ALL: u8 = 1u8
+/// Wire code: `PickupHalf`.
+pub const ACT_PICKUP_HALF: u8 = 2u8
+/// Wire code: `PlaceAll`.
+pub const ACT_PLACE_ALL: u8 = 3u8
+/// Wire code: `PlaceOne`.
+pub const ACT_PLACE_ONE: u8 = 4u8
+/// Wire code: `QuickMove`.
+pub const ACT_QUICK_MOVE: u8 = 5u8
+/// Wire code: `HotbarSwap` (`arg` = `0..=8`).
+pub const ACT_HOTBAR_SWAP: u8 = 6u8
+/// Wire code: `Drop` (`arg` = `0` single, `1` full stack).
+pub const ACT_DROP: u8 = 7u8
+/// Wire code: `Clone` (Creative only).
+pub const ACT_CLONE: u8 = 8u8
+/// Wire code: `PickupAllMatching`.
+pub const ACT_PICKUP_MATCHING: u8 = 9u8
+
+/// Persistent state of one placed Stove (6-slot campfire cooking).
+@derive(Copy, Eq)
+pub struct StoveState {
+    /// Block position.
+    pub pos: PosKey
+    /// Horizontal facing (`2..=5`).
+    pub facing: u8
+    /// Whether the stove is currently lit.
+    pub lit: bool
+    /// Six single-item grilling slots.
+    pub slots: [FdStack; 6]
+    /// Elapsed cooking ticks per slot.
+    pub progress: [u32; 6]
+    /// Target cooking ticks per slot.
+    pub total: [u32; 6]
+}
+
+/// Creates a newly placed lit Stove.
+pub fn StoveState.new(pos: PosKey, facing: u8, lit: bool) -> StoveState {
+    StoveState {
+        pos
+        facing
+        lit
+        slots: [FdStack.empty(); 6]
+        progress: [0u32; 6]
+        total: [0u32; 6]
+    }
+}
+
+/// Returns `true` when all 6 Stove slots are empty.
+pub fn StoveState.is_empty(s: StoveState) -> bool {
+    let i: u64 = 0u64
+    while i < STOVE_SLOTS {
+        if !FdStack.is_empty(s.slots[i]) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Attempts to place 1 cookable item onto the first empty Stove slot.
+pub fn stove_add_item(mut s: StoveState, rb: FdRecipeBook, item: FdStack) -> bool {
+    if FdStack.is_empty(item) {
+        return false
+    }
+    let .Some(rec) = match_campfire_recipe(rb, item.item_hash) else {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < STOVE_SLOTS {
+        if FdStack.is_empty(s.slots[i]) {
+            s.slots[i] = FdStack.new(item.item_hash, 1i32, item.meta_id)
+            s.progress[i] = 0u32
+            s.total[i] = rec.cook_time
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Advances one Stove by 1 server tick (zero heap allocations).
+/// Writes finished (or blocked-above ejected) stacks into `drops` and returns `(changed, drop_count)`.
+pub fn tick_stove(
+    mut s: StoveState,
+    rb: FdRecipeBook,
+    blocked_above: bool,
+    mut drops: [FdStack; 6],
+) -> (bool, u64) {
+    if StoveState.is_empty(s) {
+        return (false, 0u64)
+    }
+    let dc: u64 = 0u64
+    if blocked_above {
+        let i: u64 = 0u64
+        while i < STOVE_SLOTS {
+            if !FdStack.is_empty(s.slots[i]) {
+                drops[dc] = s.slots[i]
+                dc += 1u64
+                s.slots[i] = FdStack.empty()
+                s.progress[i] = 0u32
+                s.total[i] = 0u32
+            }
+            i += 1u64
+        }
+        return (dc > 0u64, dc)
+    }
+    let changed: bool = false
+    let i: u64 = 0u64
+    while i < STOVE_SLOTS {
+        let st: FdStack = s.slots[i]
+        if !FdStack.is_empty(st) {
+            if s.lit {
+                s.progress[i] += 1u32
+                changed = true
+                let tgt: u32 = if s.total[i] > 0u32 { s.total[i] } else { 600u32 }
+                if s.progress[i] >= tgt {
+                    let out_stack: FdStack = match match_campfire_recipe(rb, st.item_hash) {
+                        .Some(r) => FdStack.new(r.result_hash, 1i32, 0u32),
+                        .None => st,
+                    }
+                    drops[dc] = out_stack
+                    dc += 1u64
+                    s.slots[i] = FdStack.empty()
+                    s.progress[i] = 0u32
+                    s.total[i] = 0u32
+                }
+            } else if s.progress[i] > 0u32 {
+                s.progress[i] = if s.progress[i] >= 2u32 { s.progress[i] - 2u32 } else { 0u32 }
+                changed = true
+            }
+        }
+        i += 1u64
+    }
+    (changed, dc)
+}
+
+/// Persistent state of one placed Cooking Pot.
+@derive(Copy, Eq)
+pub struct CookingPotState {
+    /// Block position.
+    pub pos: PosKey
+    /// Horizontal facing (`2..=5`).
+    pub facing: u8
+    /// Support variant (`SUPPORT_NONE`, `SUPPORT_HANDLE`, `SUPPORT_TRAY`).
+    pub support: u8
+    /// Cached heat state from block below (or 2 below through a heat conductor).
+    pub heated: bool
+    /// Nine slots: `0..=5` inputs, `6` meal display, `7` container, `8` output.
+    pub slots: [FdStack; 9]
+    /// Required serving container item hash for the currently stored meal (`0` when none).
+    pub meal_container: u64
+    /// Elapsed cooking ticks for the active recipe.
+    pub cook_time: u32
+    /// Total cooking ticks for the active recipe.
+    pub cook_time_total: u32
+    /// Accumulated uncollected XP scaled by 1000.
+    pub stored_xp_x1000: u64
+    /// Last staged `PortBus` output stack count (for delta reconciliation).
+    pub port_staged_out: FdStack
+}
+
+/// Creates a new empty Cooking Pot.
+pub fn CookingPotState.new(pos: PosKey, facing: u8) -> CookingPotState {
+    CookingPotState {
+        pos
+        facing
+        support: SUPPORT_NONE
+        heated: false
+        slots: [FdStack.empty(); 9]
+        meal_container: 0u64
+        cook_time: 0u32
+        cook_time_total: 0u32
+        stored_xp_x1000: 0u64
+        port_staged_out: FdStack.empty()
+    }
+}
+
+/// Returns the 6 input slots of a Cooking Pot as a fixed array.
+pub fn pot_inputs(p: CookingPotState) -> [FdStack; 6] {
+    [p.slots[0u64], p.slots[1u64], p.slots[2u64], p.slots[3u64], p.slots[4u64], p.slots[5u64]]
+}
+
+priv fn pot_can_cook(p: CookingPotState, rb: FdRecipeBook, ri: u64) -> bool {
+    let res_h: u64 = rb.cooking[ri].result_hash
+    let res_c: i32 = rb.cooking[ri].result_count
+    if res_h == 0u64 || res_c <= 0i32 {
+        return false
+    }
+    let meal: FdStack = p.slots[POT_SLOT_MEAL]
+    if FdStack.is_empty(meal) {
+        return res_c <= POT_MEAL_MAX_STACK
+    }
+    // Upstream 1.3.3 fix: compare item AND data components (`meta_id`).
+    if meal.item_hash != res_h || meal.meta_id != 0u32 {
+        return false
+    }
+    meal.count + res_c <= POT_MEAL_MAX_STACK
+}
+
+priv fn pot_serve_into_output(mut p: CookingPotState, cat: FdCatalog) -> bool {
+    let meal: FdStack = p.slots[POT_SLOT_MEAL]
+    if FdStack.is_empty(meal) {
+        if p.meal_container != 0u64 {
+            p.meal_container = 0u64
+            return true
+        }
+        return false
+    }
+    let out: FdStack = p.slots[POT_SLOT_OUTPUT]
+    let out_max: i32 = FdCatalog.max_stack(cat, meal.item_hash)
+    if !FdStack.is_empty(out) && !FdStack.same_item_meta(out, meal) {
+        return false
+    }
+    let space: i32 = if FdStack.is_empty(out) { out_max } else { out_max - out.count }
+    if space <= 0i32 {
+        return false
+    }
+    let req_cont: u64 = if p.meal_container != 0u64 {
+        p.meal_container
+    } else {
+        FdCatalog.remainder(cat, meal.item_hash)
+    }
+    if req_cont == 0u64 {
+        let mv: i32 = if meal.count < space { meal.count } else { space }
+        if mv <= 0i32 {
+            return false
+        }
+        let new_out: i32 = (if FdStack.is_empty(out) { 0i32 } else { out.count }) + mv
+        p.slots[POT_SLOT_OUTPUT] = FdStack.new(meal.item_hash, new_out, meal.meta_id)
+        p.slots[POT_SLOT_MEAL] = FdStack.new(meal.item_hash, meal.count - mv, meal.meta_id)
+        if FdStack.is_empty(p.slots[POT_SLOT_MEAL]) {
+            p.meal_container = 0u64
+        }
+        return true
+    }
+    let cont: FdStack = p.slots[POT_SLOT_CONTAINER]
+    if FdStack.is_empty(cont) || cont.item_hash != req_cont {
+        return false
+    }
+    let mv0: i32 = if meal.count < cont.count { meal.count } else { cont.count }
+    let mv: i32 = if mv0 < space { mv0 } else { space }
+    if mv <= 0i32 {
+        return false
+    }
+    let new_out: i32 = (if FdStack.is_empty(out) { 0i32 } else { out.count }) + mv
+    p.slots[POT_SLOT_OUTPUT] = FdStack.new(meal.item_hash, new_out, meal.meta_id)
+    p.slots[POT_SLOT_MEAL] = FdStack.new(meal.item_hash, meal.count - mv, meal.meta_id)
+    p.slots[POT_SLOT_CONTAINER] = FdStack.new(cont.item_hash, cont.count - mv, cont.meta_id)
+    if FdStack.is_empty(p.slots[POT_SLOT_MEAL]) {
+        p.meal_container = 0u64
+    }
+    true
+}
+
+/// Advances one Cooking Pot by 1 server tick (zero heap allocations).
+/// Writes ejected ingredient remainders (e.g. empty buckets/bottles/bowls) into `remainders`
+/// and returns `(changed, remainder_count)`.
+pub fn tick_cooking_pot(
+    mut p: CookingPotState,
+    rb: FdRecipeBook,
+    cat: FdCatalog,
+    mut remainders: [FdStack; 6],
+) -> (bool, u64) {
+    let changed: bool = false
+    let rc: u64 = 0u64
+    let ins: [FdStack; 6] = pot_inputs(p)
+    let matched: Option<u32> = if p.heated { match_cooking_recipe(rb, ins) } else { .None }
+    let cooked_step: bool = false
+    if matched is .Some(ridx) {
+        let ri: u64 = ridx.to_u64()
+        if pot_can_cook(p, rb, ri) {
+            cooked_step = true
+            let total: u32 = if rb.cooking[ri].cook_time > 0u32 { rb.cooking[ri].cook_time } else { 200u32 }
+            p.cook_time_total = total
+            p.cook_time += 1u32
+            if p.cook_time >= total {
+                p.cook_time = 0u32
+                let res_h: u64 = rb.cooking[ri].result_hash
+                let res_c: i32 = rb.cooking[ri].result_count
+                let cur_meal: FdStack = p.slots[POT_SLOT_MEAL]
+                let next_c: i32 = (if FdStack.is_empty(cur_meal) { 0i32 } else { cur_meal.count }) + res_c
+                p.slots[POT_SLOT_MEAL] = FdStack.new(res_h, next_c, 0u32)
+                p.meal_container = rb.cooking[ri].container_hash
+                let add_xp: u64 = rb.cooking[ri].xp_x1000.to_u64()
+                if p.stored_xp_x1000 <= std.u64.MAX - add_xp {
+                    p.stored_xp_x1000 += add_xp
+                }
+                let i: u64 = 0u64
+                while i < POT_INPUT_SLOTS {
+                    let s: FdStack = p.slots[i]
+                    if !FdStack.is_empty(s) {
+                        let rem_h: u64 = FdCatalog.remainder(cat, s.item_hash)
+                        if rem_h != 0u64 {
+                            remainders[rc] = FdStack.new(rem_h, 1i32, 0u32)
+                            rc += 1u64
+                        }
+                        p.slots[i] = FdStack.new(s.item_hash, s.count - 1i32, s.meta_id)
+                    }
+                    i += 1u64
+                }
+                changed = true
+            }
+        }
+    }
+    if !cooked_step && p.cook_time > 0u32 {
+        p.cook_time = if p.cook_time >= 2u32 { p.cook_time - 2u32 } else { 0u32 }
+        if p.cook_time == 0u32 {
+            p.cook_time_total = 0u32
+        }
+    }
+    if pot_serve_into_output(mut p, cat) {
+        changed = true
+    }
+    (changed, rc)
+}
+
+/// Serves 1 portion directly from a Cooking Pot when right-clicked with a matching container.
+/// Never consumes or deletes non-contained meals (upstream fix #1221).
+pub fn pot_use_held_container(mut p: CookingPotState, cat: FdCatalog, held_hash: u64) -> Option<FdStack> {
+    let meal: FdStack = p.slots[POT_SLOT_MEAL]
+    if FdStack.is_empty(meal) || held_hash == 0u64 {
+        return .None
+    }
+    let req: u64 = if p.meal_container != 0u64 { p.meal_container } else { FdCatalog.remainder(cat, meal.item_hash) }
+    if req == 0u64 || held_hash != req {
+        return .None
+    }
+    let served: FdStack = FdStack.new(meal.item_hash, 1i32, meal.meta_id)
+    p.slots[POT_SLOT_MEAL] = FdStack.new(meal.item_hash, meal.count - 1i32, meal.meta_id)
+    if FdStack.is_empty(p.slots[POT_SLOT_MEAL]) {
+        p.meal_container = 0u64
+    }
+    .Some(served)
+}
+
+/// Extracts and resets accumulated Cooking Pot XP as integer points (with fractional roll).
+pub fn pot_take_xp(mut p: CookingPotState, mut rng: prim.SplitMix64) -> i32 {
+    if p.stored_xp_x1000 == 0u64 {
+        return 0i32
+    }
+    let whole: u64 = p.stored_xp_x1000 / 1000u64
+    let frac: u64 = p.stored_xp_x1000 % 1000u64
+    p.stored_xp_x1000 = 0u64
+    let extra: u64 = if frac > 0u64 && rng.next_range(1000u64) < frac { 1u64 } else { 0u64 }
+    let total: u64 = whole + extra
+    if total > 1_000_000u64 { 1_000_000i32 } else { total.to_i32() }
+}
+
+/// Persistent state of one placed Skillet block.
+@derive(Copy, Eq)
+pub struct SkilletState {
+    /// Block position.
+    pub pos: PosKey
+    /// Horizontal facing (`2..=5`).
+    pub facing: u8
+    /// Whether resting on a tray heat source.
+    pub support: bool
+    /// Whether currently heated from below.
+    pub heated: bool
+    /// Whether currently waterlogged (prevents cooking and ejects stored food).
+    pub waterlogged: bool
+    /// Fire Aspect enchantment level of the placed skillet item.
+    pub fire_aspect: u8
+    /// Original placed skillet item `meta_id` (preserved on break).
+    pub skillet_meta_id: u32
+    /// Stored stack of identical cookable items.
+    pub stored: FdStack
+    /// Elapsed cooking ticks for the current item.
+    pub cook_time: u32
+    /// Target cooking ticks per item.
+    pub cook_time_total: u32
+}
+
+/// Creates a new empty Skillet block state.
+pub fn SkilletState.new(pos: PosKey, facing: u8, skillet_meta_id: u32, fire_aspect: u8) -> SkilletState {
+    SkilletState {
+        pos
+        facing
+        support: false
+        heated: false
+        waterlogged: false
+        fire_aspect
+        skillet_meta_id
+        stored: FdStack.empty()
+        cook_time: 0u32
+        cook_time_total: 0u32
+    }
+}
+
+/// Adds as many items as fit from `item` into the Skillet, returning the count accepted.
+pub fn skillet_add_stack(mut sk: SkilletState, rb: FdRecipeBook, cat: FdCatalog, item: FdStack) -> i32 {
+    if FdStack.is_empty(item) || sk.waterlogged {
+        return 0i32
+    }
+    let .Some(rec) = match_campfire_recipe(rb, item.item_hash) else {
+        return 0i32
+    }
+    let max_s: i32 = FdCatalog.max_stack(cat, item.item_hash)
+    if FdStack.is_empty(sk.stored) {
+        let take: i32 = if item.count < max_s { item.count } else { max_s }
+        sk.stored = FdStack.new(item.item_hash, take, item.meta_id)
+        sk.cook_time = 0u32
+        sk.cook_time_total = skillet_cook_time(rec.cook_time, sk.fire_aspect.to_u32())
+        return take
+    }
+    if !FdStack.same_item_meta(sk.stored, item) {
+        return 0i32
+    }
+    let space: i32 = max_s - sk.stored.count
+    if space <= 0i32 {
+        return 0i32
+    }
+    let take: i32 = if item.count < space { item.count } else { space }
+    sk.stored = FdStack.new(sk.stored.item_hash, sk.stored.count + take, sk.stored.meta_id)
+    take
+}
+
+/// Advances one Skillet by 1 server tick (zero heap allocations).
+/// Returns `(changed, ejected_or_cooked_stack)`.
+pub fn tick_skillet(mut sk: SkilletState, rb: FdRecipeBook) -> (bool, FdStack) {
+    if sk.waterlogged {
+        if !FdStack.is_empty(sk.stored) {
+            let drop: FdStack = sk.stored
+            sk.stored = FdStack.empty()
+            sk.cook_time = 0u32
+            sk.cook_time_total = 0u32
+            return (true, drop)
+        }
+        return (false, FdStack.empty())
+    }
+    if FdStack.is_empty(sk.stored) {
+        sk.cook_time = 0u32
+        return (false, FdStack.empty())
+    }
+    if !sk.heated {
+        if sk.cook_time > 0u32 {
+            sk.cook_time = if sk.cook_time >= 2u32 { sk.cook_time - 2u32 } else { 0u32 }
+            return (true, FdStack.empty())
+        }
+        return (false, FdStack.empty())
+    }
+    let tgt: u32 = if sk.cook_time_total > 0u32 { sk.cook_time_total } else { 120u32 }
+    sk.cook_time += 1u32
+    if sk.cook_time >= tgt {
+        sk.cook_time = 0u32
+        let cur: FdStack = sk.stored
+        let out: FdStack = match match_campfire_recipe(rb, cur.item_hash) {
+            .Some(r) => FdStack.new(r.result_hash, 1i32, 0u32),
+            .None => FdStack.new(cur.item_hash, 1i32, cur.meta_id),
+        }
+        sk.stored = FdStack.new(cur.item_hash, cur.count - 1i32, cur.meta_id)
+        if FdStack.is_empty(sk.stored) {
+            sk.cook_time_total = 0u32
+        }
+        return (true, out)
+    }
+    (false, FdStack.empty())
+}
+
+/// Persistent state of one placed Cutting Board.
+@derive(Copy, Eq)
+pub struct CuttingBoardState {
+    /// Block position.
+    pub pos: PosKey
+    /// Horizontal facing (`2..=5`).
+    pub facing: u8
+    /// Whether the stored tool is decoratively carved upright into the board.
+    pub is_carved: bool
+    /// Stored item stack (1 item or stack of identical items, matching FD 1.3).
+    pub stored: FdStack
+}
+
+/// Creates a new empty Cutting Board.
+pub fn CuttingBoardState.new(pos: PosKey, facing: u8) -> CuttingBoardState {
+    CuttingBoardState { pos, facing, is_carved: false, stored: FdStack.empty() }
+}
+
+/// Processes 1 item on a Cutting Board with `tool_kind` (zero heap allocations).
+/// Returns `(sound_hash, out_count)` with `sound_hash == 0` when no recipe matched.
+pub fn process_cutting_board(
+    mut cb: CuttingBoardState,
+    rb: FdRecipeBook,
+    tool_kind: u8,
+    fortune_level: u32,
+    fortune_bonus: f32,
+    mut rng: prim.SplitMix64,
+    mut outs: [FdStack; 4],
+) -> (u64, u64) {
+    if cb.is_carved || FdStack.is_empty(cb.stored) {
+        return (0u64, 0u64)
+    }
+    let .Some(ridx) = match_cutting_recipe(rb, cb.stored.item_hash, tool_kind) else {
+        return (0u64, 0u64)
+    }
+    let n: u64 = roll_cutting_outputs(rb, ridx, fortune_level, fortune_bonus, mut rng, mut outs)
+    let snd: u64 = rb.cutting[ridx.to_u64()].sound_hash
+    cb.stored = FdStack.new(cb.stored.item_hash, cb.stored.count - 1i32, cb.stored.meta_id)
+    (snd, n)
+}
+
+/// Persistent state of a 27-slot Cabinet or Basket.
+@derive(Copy, Eq)
+pub struct Container27State {
+    /// Block position.
+    pub pos: PosKey
+    /// `C27_CABINET` or `C27_BASKET`.
+    pub kind: u8
+    /// Facing (`2..=5` for cabinets, `0..=5` for baskets).
+    pub facing: u8
+    /// Canonical block ID hash (identifies the exact wood variant).
+    pub block_hash: u64
+    /// Whether the basket is enabled (not disabled by redstone).
+    pub enabled: bool
+    /// Basket suction cooldown in ticks.
+    pub cooldown: u16
+    /// Number of viewers currently holding the screen open (session-only, reset on load).
+    pub open_count: u16
+    /// 27 inventory slots.
+    pub slots: [FdStack; 27]
+}
+
+/// Creates a new empty 27-slot Cabinet or Basket.
+pub fn Container27State.new(pos: PosKey, kind: u8, facing: u8, block_hash: u64) -> Container27State {
+    Container27State {
+        pos
+        kind
+        facing
+        block_hash
+        enabled: true
+        cooldown: 0u16
+        open_count: 0u16
+        slots: [FdStack.empty(); 27]
+    }
+}
+
+/// Inserts as much of `stack` as fits into `slots`, returning the leftover count.
+pub fn insert_into_slots(mut slots: [FdStack], cat: FdCatalog, stack: FdStack) -> i32 {
+    if FdStack.is_empty(stack) {
+        return 0i32
+    }
+    let rem: i32 = stack.count
+    let max_s: i32 = FdCatalog.max_stack(cat, stack.item_hash)
+    // Pass 1: merge into existing matching stacks.
+    let i: u64 = 0u64
+    while i < slots.len() && rem > 0i32 {
+        let cur: FdStack = slots[i]
+        if FdStack.same_item_meta(cur, stack) && cur.count < max_s {
+            let space: i32 = max_s - cur.count
+            let mv: i32 = if rem < space { rem } else { space }
+            slots[i] = FdStack.new(cur.item_hash, cur.count + mv, cur.meta_id)
+            rem -= mv
+        }
+        i += 1u64
+    }
+    // Pass 2: fill empty slots.
+    i = 0u64
+    while i < slots.len() && rem > 0i32 {
+        if FdStack.is_empty(slots[i]) {
+            let mv: i32 = if rem < max_s { rem } else { max_s }
+            slots[i] = FdStack.new(stack.item_hash, mv, stack.meta_id)
+            rem -= mv
+        }
+        i += 1u64
+    }
+    rem
+}
+
+/// Returns how many items of `stack` would fit in `slots` without mutating it.
+pub fn count_fit_in_slots(slots: [FdStack], cat: FdCatalog, stack: FdStack) -> i32 {
+    if FdStack.is_empty(stack) {
+        return 0i32
+    }
+    let max_s: i32 = FdCatalog.max_stack(cat, stack.item_hash)
+    let fit: i32 = 0i32
+    let i: u64 = 0u64
+    while i < slots.len() && fit < stack.count {
+        let cur: FdStack = slots[i]
+        if FdStack.is_empty(cur) {
+            fit += max_s
+        } else if FdStack.same_item_meta(cur, stack) && cur.count < max_s {
+            fit += max_s - cur.count
+        }
+        i += 1u64
+    }
+    if fit > stack.count { stack.count } else { fit }
+}
+
+/// Computes vanilla `AbstractContainerMenu.getRedstoneSignalFromContainer` (`0..=15`).
+pub fn comparator_signal_for_slots(slots: [FdStack], cat: FdCatalog) -> u8 {
+    if slots.len() == 0u64 {
+        return 0u8
+    }
+    let non_empty: u32 = 0u32
+    let sum: f32 = 0.0f32
+    let i: u64 = 0u64
+    while i < slots.len() {
+        let s: FdStack = slots[i]
+        if !FdStack.is_empty(s) {
+            let ms: i32 = FdCatalog.max_stack(cat, s.item_hash)
+            let denom: f32 = if ms > 0i32 { ms.to_f32() } else { 64.0f32 }
+            sum += s.count.to_f32() / denom
+            non_empty += 1u32
+        }
+        i += 1u64
+    }
+    if non_empty == 0u32 {
+        return 0u8
+    }
+    let avg: f32 = sum / slots.len().to_f32()
+    let sig: i32 = std.f32.floor(avg * 14.0f32).to_i32() + 1i32
+    if sig < 0i32 { 0u8 } else if sig > 15i32 { 15u8 } else { sig.to_u8() }
+}
+
+/// Returns the exact upstream `Basket.COLLECTION_AREA_SHAPES` world-space `(min, max)` AABB.
+pub fn basket_collection_box(x: i32, y: i32, z: i32, facing: u8) -> (marrow.Vec3d, marrow.Vec3d) {
+    let bx: f64 = x.to_f64()
+    let by: f64 = y.to_f64()
+    let bz: f64 = z.to_f64()
+    match facing {
+        0u8 => (marrow.Vec3d { x: bx, y: by - 1.0, z: bz }, marrow.Vec3d { x: bx + 1.0, y: by + 1.0, z: bz + 1.0 }),
+        1u8 => (marrow.Vec3d { x: bx, y: by, z: bz }, marrow.Vec3d { x: bx + 1.0, y: by + 2.0, z: bz + 1.0 }),
+        2u8 => (marrow.Vec3d { x: bx, y: by, z: bz - 1.0 }, marrow.Vec3d { x: bx + 1.0, y: by + 1.0, z: bz + 1.0 }),
+        3u8 => (marrow.Vec3d { x: bx, y: by, z: bz }, marrow.Vec3d { x: bx + 1.0, y: by + 1.0, z: bz + 2.0 }),
+        4u8 => (marrow.Vec3d { x: bx - 1.0, y: by, z: bz }, marrow.Vec3d { x: bx + 1.0, y: by + 1.0, z: bz + 1.0 }),
+        _ => (marrow.Vec3d { x: bx, y: by, z: bz }, marrow.Vec3d { x: bx + 2.0, y: by + 1.0, z: bz + 1.0 }),
+    }
+}
+
+/// Persistent state of a placed Pie (`is_pie = true`, `value = bites 0..=3`) or
+/// Feast (`is_pie = false`, `value = remaining servings 0..=8`).
+@derive(Copy, Eq)
+pub struct FoodBlockState {
+    /// Block position.
+    pub pos: PosKey
+    /// Canonical block ID hash.
+    pub block_hash: u64
+    /// Horizontal facing (`2..=5`).
+    pub facing: u8
+    /// `true` for pies (`bites`), `false` for feasts (`servings`).
+    pub is_pie: bool
+    /// `bites` (`0..=3`) for pies, or remaining `servings` (`0..=8`) for feasts.
+    pub value: u8
+}
+
+/// Outcome of interacting with a Pie or Feast block.
+@derive(Copy, Eq)
+pub struct FoodBlockStep {
+    /// Whether the interaction was consumed.
+    pub handled: bool
+    /// Whether the block should be removed (replaced with air).
+    pub remove_block: bool
+    /// Whether 1 held container (bowl) should be consumed in survival.
+    pub consume_container: bool
+    /// Item stack granted/dropped to the player (slice, serving, or leftover).
+    pub output: FdStack
+    /// Sound event hash to play (`0` when none).
+    pub sound_hash: u64
+}
+
+/// Slices 1 piece off a Pie block with a knife.
+pub fn step_pie_slice(mut fb: FoodBlockState, slice_hash: u64) -> FoodBlockStep {
+    if !fb.is_pie || slice_hash == 0u64 {
+        return FoodBlockStep { handled: false, remove_block: false, consume_container: false, output: FdStack.empty(), sound_hash: 0u64 }
+    }
+    let next: u8 = fb.value + 1u8
+    let remove: bool = next >= 4u8
+    fb.value = if remove { 4u8 } else { next }
+    FoodBlockStep {
+        handled: true
+        remove_block: remove
+        consume_container: false
+        output: FdStack.new(slice_hash, 1i32, 0u32)
+        sound_hash: fd_hash("block.food.slice")
+    }
+}
+
+/// Takes 1 serving from a Feast block (or clears the leftover plate at `servings == 0`).
+pub fn step_feast_serve(mut fb: FoodBlockState, spec: FeastSpec, held_hash: u64) -> FoodBlockStep {
+    if fb.is_pie {
+        return FoodBlockStep { handled: false, remove_block: false, consume_container: false, output: FdStack.empty(), sound_hash: 0u64 }
+    }
+    if fb.value == 0u8 {
+        let out: FdStack = if spec.leftover_hash != 0u64 { FdStack.new(spec.leftover_hash, 1i32, 0u32) } else { FdStack.empty() }
+        return FoodBlockStep { handled: true, remove_block: true, consume_container: false, output: out, sound_hash: mc_hash("block.wood.break") }
+    }
+    if spec.container_hash != 0u64 && held_hash != spec.container_hash {
+        return FoodBlockStep { handled: false, remove_block: false, consume_container: false, output: FdStack.empty(), sound_hash: 0u64 }
+    }
+    let srv_h: u64 = if spec.serving_hash != 0u64 {
+        spec.serving_hash
+    } else {
+        rice_roll_medley_serving(fb.value)
+    }
+    fb.value -= 1u8
+    let remove: bool = fb.value == 0u8 && !spec.has_leftovers
+    FoodBlockStep {
+        handled: true
+        remove_block: remove
+        consume_container: spec.container_hash != 0u64
+        output: FdStack.new(srv_h, 1i32, 0u32)
+        sound_hash: fd_hash("block.food.take_portion")
+    }
+}
+
+/// Persistent state of a tracked Organic Compost, Rich Soil, Rich Soil Farmland, or Crop.
+@derive(Copy, Eq)
+pub struct SoilCropState {
+    /// Block position.
+    pub pos: PosKey
+    /// Canonical block ID hash.
+    pub block_hash: u64
+    /// `SC_*` discriminant.
+    pub kind: u8
+    /// Stage (`composting 0..=7`, `moisture 0..=7`, or `age 0..=7`).
+    pub stage: u8
+}
+
+/// Computes upstream `OrganicCompostBlock` per-random-tick advance probability.
+pub fn compost_step_chance(activator_count: u32, has_water: bool, max_sky_light: u8) -> f32 {
+    let c: f32 = activator_count.to_f32() * 0.02f32
+    c += if max_sky_light > 12u8 { 0.1f32 } else { 0.05f32 }
+    if has_water {
+        c += 0.1f32
+    }
+    c
+}
+
+/// Advances Organic Compost on one random tick. Returns `(new_stage, finished_to_rich_soil)`.
+pub fn step_compost(stage: u8, chance: f32, roll: f32) -> (u8, bool) {
+    if roll <= chance {
+        if stage >= 7u8 { (7u8, true) } else { (stage + 1u8, false) }
+    } else {
+        (stage, false)
+    }
+}
+
+/// Advances Rich Soil Farmland moisture on one random tick. Returns `(new_moisture, should_try_boost)`.
+pub fn step_farmland_moisture(moisture: u8, hydrated: bool) -> (u8, bool) {
+    if !hydrated {
+        let next: u8 = if moisture > 0u8 { moisture - 1u8 } else { 0u8 }
+        (next, false)
+    } else if moisture < 7u8 {
+        (7u8, false)
+    } else {
+        (7u8, true)
+    }
+}
+
+/// Computes upstream `BackstabbingEnchantment.isLookingBehindTarget` using horizontal yaw/positions.
+pub fn backstab_is_behind(target_pos: marrow.Vec3d, target_yaw_deg: f32, attacker_pos: marrow.Vec3d) -> bool {
+    if !std.f32.is_finite(target_yaw_deg) {
+        return false
+    }
+    let rad: f64 = target_yaw_deg.to_f64() * 0.017453292519943295
+    // Minecraft look vector XZ: (-sin(yaw), cos(yaw)).
+    let lx: f64 = -std.f64.sin(rad)
+    let lz: f64 = std.f64.cos(rad)
+    let dx: f64 = attacker_pos.x - target_pos.x
+    let dz: f64 = attacker_pos.z - target_pos.z
+    let len_sq: f64 = dx * dx + dz * dz
+    if !(len_sq > 0.000001) || !std.f64.is_finite(len_sq) {
+        return false
+    }
+    let inv: f64 = 1.0 / std.f64.sqrt(len_sq)
+    let dot: f64 = (dx * inv) * lx + (dz * inv) * lz
+    dot < -0.5
+}
+
+/// Computes upstream `BackstabbingEnchantment.getBackstabbingDamagePerLevel` (`1.4x`, `1.6x`, `1.8x`).
+pub fn backstab_damage(amount: f32, level: u32) -> f32 {
+    if level == 0u32 || !std.f32.is_finite(amount) || amount <= 0.0f32 {
+        return amount
+    }
+    let mult: f32 = level.to_f32() * 0.2f32 + 1.2f32
+    amount * mult
+}
+
+/// Computes upstream `SafetyNetBlock` upward bounce velocity (`0.6` living, `0.8` non-living).
+pub fn safety_net_bounce_vy(vy: f64, is_living: bool, sneaking: bool) -> f64 {
+    if sneaking || !(vy < 0.0) || !std.f64.is_finite(vy) {
+        return vy
+    }
+    let factor: f64 = if is_living { 0.6 } else { 0.8 }
+    -vy * factor
+}
+
+/// Computes upstream `StrawBaleBlock` / `RiceBaleBlock` fall damage multiplier (`0.2x`).
+pub fn bale_fall_damage_multiplier() -> f32 {
+    0.2f32
+}
+
+/// Returns `true` when `NourishmentEffect` should zero the player's food exhaustion this tick.
+pub fn nourishment_should_clear_exhaustion(natural_regen: bool, is_hurt: bool, saturation: f32) -> bool {
+    !(natural_regen && is_hurt && saturation > 0.0f32)
+}
+
+/// Returns `true` when `ComfortEffect` should heal `1.0` HP on this tick.
+pub fn comfort_should_heal(duration_ticks: i32, has_regen: bool, saturation: f32, hp: f32, max_hp: f32) -> bool {
+    duration_ticks > 0i32 && (duration_ticks % 80i32) == 0i32 && !has_regen && !(saturation > 0.0f32) && hp < max_hp
+}
+
+/// Stored meal record bound to a portable Cooking Pot item's `MCP1` `meta_id`.
+@derive(Copy, Eq)
+pub struct PotMealEntry {
+    /// Interned Blood-range `MCP1` metadata ID.
+    pub meta_id: u32
+    /// Stored meal stack (1..=64 servings).
+    pub meal: FdStack
+    /// Required serving container hash (`0` when none).
+    pub container_hash: u64
+}
+
+/// Encodes a portable Cooking Pot's stored meal into a host-wrapped `MCP1` `minecraft:custom_data`
+/// patch and deterministic Blood-range `meta_id`.
+pub fn encode_pot_meal_mcp1(meal: FdStack, container_hash: u64) -> Option<(u32, Vec<u8>)> {
+    if FdStack.is_empty(meal) {
+        return .None
+    }
+    let raw: [u8; 24] = [0u8; 24]
+    wire.put_u64_le(mut raw, 0u64, meal.item_hash)
+    wire.put_i32_le(mut raw, 8u64, meal.count)
+    wire.put_u32_le(mut raw, 12u64, meal.meta_id)
+    wire.put_u64_le(mut raw, 16u64, container_hash)
+    let patch: component.ComponentPatch = component.ComponentPatch.new()
+    component.ComponentPatch.set_key(mut patch, "farmersdelight:meal", raw)
+    let .Some(inner) = component.encode_patch_checked(patch) else {
+        return .None
+    }
+    let .Some(wrapped) = component.wrap_host_custom_data_mcp1(inner.view_of()) else {
+        return .None
+    }
+    let h: u64 = prim.id_hash_full(wrapped.view_of())
+    let mid: u32 = component.blood_meta_id_from_hash(h)
+    .Some((mid, move wrapped))
+}
+
+/// All persistent Farmer's Delight world state (never includes transient UI/screen state).
+pub struct FdWorld {
+    /// Placed Stoves.
+    pub stoves: Vec<StoveState>
+    /// Placed Cooking Pots.
+    pub pots: Vec<CookingPotState>
+    /// Placed Skillets.
+    pub skillets: Vec<SkilletState>
+    /// Placed Cutting Boards.
+    pub boards: Vec<CuttingBoardState>
+    /// Placed Cabinets and Baskets.
+    pub containers: Vec<Container27State>
+    /// Placed Pies and Feasts.
+    pub food_blocks: Vec<FoodBlockState>
+    /// Placed Organic Compost, Rich Soil, Rich Soil Farmland, and Crops.
+    pub soil_crops: Vec<SoilCropState>
+    /// Interned portable Cooking Pot meal records (prevents free-bowl break exploit).
+    pub pot_meals: Vec<PotMealEntry>
+}
+
+/// Creates an empty `FdWorld`.
+pub fn FdWorld.new() -> FdWorld {
+    FdWorld {
+        stoves: Vec.new<StoveState>()
+        pots: Vec.new<CookingPotState>()
+        skillets: Vec.new<SkilletState>()
+        boards: Vec.new<CuttingBoardState>()
+        containers: Vec.new<Container27State>()
+        food_blocks: Vec.new<FoodBlockState>()
+        soil_crops: Vec.new<SoilCropState>()
+        pot_meals: Vec.new<PotMealEntry>()
+    }
+}
+
+/// Clears all entries in `w`.
+pub fn FdWorld.clear(mut w: FdWorld) {
+    w.stoves.clear()
+    w.pots.clear()
+    w.skillets.clear()
+    w.boards.clear()
+    w.containers.clear()
+    w.food_blocks.clear()
+    w.soil_crops.clear()
+    w.pot_meals.clear()
+}
+
+/// Records (or updates) a portable Cooking Pot meal entry keyed by `meta_id`.
+pub fn FdWorld.put_pot_meal(mut w: FdWorld, entry: PotMealEntry) {
+    let i: u64 = 0u64
+    while i < w.pot_meals.len() {
+        if w.pot_meals[i].meta_id == entry.meta_id {
+            w.pot_meals[i] = entry
+            return
+        }
+        i += 1u64
+    }
+    if w.pot_meals.len() < MAX_SAVED_PER_KIND.to_u64() {
+        w.pot_meals.push(entry)
+    }
+}
+
+/// Looks up a portable Cooking Pot meal entry by `meta_id`.
+pub fn FdWorld.find_pot_meal(w: FdWorld, meta_id: u32) -> Option<PotMealEntry> {
+    if meta_id == 0u32 || meta_id == FD_META_INVALID {
+        return .None
+    }
+    let i: u64 = 0u64
+    while i < w.pot_meals.len() {
+        if w.pot_meals[i].meta_id == meta_id {
+            return .Some(w.pot_meals[i])
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Finds a Stove index by position.
+pub fn FdWorld.find_stove(w: FdWorld, p: PosKey) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < w.stoves.len() {
+        if w.stoves[i].pos == p { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Finds a Cooking Pot index by position.
+pub fn FdWorld.find_pot(w: FdWorld, p: PosKey) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < w.pots.len() {
+        if w.pots[i].pos == p { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Finds a Skillet index by position.
+pub fn FdWorld.find_skillet(w: FdWorld, p: PosKey) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < w.skillets.len() {
+        if w.skillets[i].pos == p { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Finds a Cutting Board index by position.
+pub fn FdWorld.find_board(w: FdWorld, p: PosKey) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < w.boards.len() {
+        if w.boards[i].pos == p { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Finds a Cabinet or Basket index by position.
+pub fn FdWorld.find_container(w: FdWorld, p: PosKey) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < w.containers.len() {
+        if w.containers[i].pos == p { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Finds a Pie or Feast index by position.
+pub fn FdWorld.find_food_block(w: FdWorld, p: PosKey) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < w.food_blocks.len() {
+        if w.food_blocks[i].pos == p { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Finds a Soil/Crop index by position.
+pub fn FdWorld.find_soil_crop(w: FdWorld, p: PosKey) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < w.soil_crops.len() {
+        if w.soil_crops[i].pos == p { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Swap-removes element `idx` from a `Vec<T>` of `Copy` elements.
+pub fn swap_remove_copy<T: Copy + std.Storable>(mut v: Vec<T>, idx: u64) -> Option<T> {
+    let n: u64 = v.len()
+    if idx >= n {
+        return .None
+    }
+    let .Ok(last) = try { v.pop()? } else {
+        return .None
+    }
+    if idx == n - 1u64 {
+        return .Some(last)
+    }
+    let removed: T = std.mem.replace<T>(mut v[idx], last)
+    .Some(removed)
+}
+
+// ---------------------------------------------------------------------------
+// Strictly conserving container click & recipe-book fill engine
+// ---------------------------------------------------------------------------
+
+/// Result of one `apply_slot_click` call.
+@derive(Copy, Eq)
+pub struct ClickOutcome {
+    /// Whether any slot, carried stack, or drop changed.
+    pub changed: bool
+    /// Whether the player took items from a Cooking Pot output slot (triggers XP award).
+    pub took_pot_output: bool
+    /// Item stack dropped into the world (for `Drop` actions).
+    pub dropped: FdStack
+}
+
+priv fn click_none() -> ClickOutcome {
+    ClickOutcome { changed: false, took_pot_output: false, dropped: FdStack.empty() }
+}
+
+priv fn slot_can_insert(is_pot: bool, slot_idx: u64) -> bool {
+    if !is_pot {
+        return true
+    }
+    slot_idx != POT_SLOT_MEAL && slot_idx != POT_SLOT_OUTPUT
+}
+
+priv fn slot_can_take(is_pot: bool, slot_idx: u64) -> bool {
+    if !is_pot {
+        return true
+    }
+    slot_idx != POT_SLOT_MEAL
+}
+
+priv fn slot_get(cont: [FdStack], pinv: [FdStack; 36], idx: u64) -> FdStack {
+    if idx < cont.len() { cont[idx] } else { pinv[idx - cont.len()] }
+}
+
+priv fn slot_set(mut cont: [FdStack], mut pinv: [FdStack; 36], idx: u64, val: FdStack) {
+    if idx < cont.len() {
+        cont[idx] = val
+    } else {
+        pinv[idx - cont.len()] = val
+    }
+}
+
+priv fn is_serving_container(hash: u64, meal_cont: u64) -> bool {
+    (meal_cont != 0u64 && hash == meal_cont)
+        || hash == mc_hash("bowl")
+        || hash == mc_hash("glass_bottle")
+        || hash == mc_hash("bucket")
+}
+
+/// Converts a `marrow.SlotAction` to `(ACT_*, arg)`.
+pub fn encode_slot_action(act: marrow.SlotAction) -> (u8, u8) {
+    match act {
+        .None => (ACT_NONE, 0u8),
+        .PickupAll => (ACT_PICKUP_ALL, 0u8),
+        .PickupHalf => (ACT_PICKUP_HALF, 0u8),
+        .PlaceAll => (ACT_PLACE_ALL, 0u8),
+        .PlaceOne => (ACT_PLACE_ONE, 0u8),
+        .QuickMove => (ACT_QUICK_MOVE, 0u8),
+        .HotbarSwap { bar_slot } => (ACT_HOTBAR_SWAP, bar_slot),
+        .Drop { full_stack } => (ACT_DROP, if full_stack { 1u8 } else { 0u8 }),
+        .Clone => (ACT_CLONE, 0u8),
+        .PickupAllMatching => (ACT_PICKUP_MATCHING, 0u8),
+        .QuickCraft { .. } => (ACT_NONE, 0u8),
+    }
+}
+
+/// Applies one container slot click across `cont` (9 for Cooking Pot, 27 for Cabinet/Basket)
+/// and `pinv` (36 player slots: `0..=8` hotbar, `9..=35` main), maintaining exact item and
+/// `meta_id` conservation in Survival mode.
+pub fn apply_slot_click(
+    mut cont: [FdStack],
+    mut pinv: [FdStack; 36],
+    mut carried: FdStack,
+    cat: FdCatalog,
+    is_pot: bool,
+    pot_meal_container: u64,
+    slot_idx: u64,
+    action: u8,
+    arg: u8,
+    is_creative: bool,
+) -> ClickOutcome {
+    let clen: u64 = cont.len()
+    let total: u64 = clen + PLAYER_INV_SLOTS
+    if slot_idx >= total || action == ACT_NONE {
+        return click_none()
+    }
+    let can_in: bool = slot_can_insert(is_pot, slot_idx)
+    let can_out: bool = slot_can_take(is_pot, slot_idx)
+    let is_pot_out: bool = is_pot && slot_idx == POT_SLOT_OUTPUT
+    let cur: FdStack = slot_get(cont, pinv, slot_idx)
+
+    // Normalize rapid double-click with empty cursor to PickupAll so merge-then-pickup is never swallowed.
+    let eff_act: u8 = if action == ACT_PICKUP_MATCHING && FdStack.is_empty(carried) {
+        ACT_PICKUP_ALL
+    } else {
+        action
+    }
+
+    if eff_act == ACT_PICKUP_ALL || eff_act == ACT_PLACE_ALL {
+        if FdStack.is_empty(carried) {
+            if FdStack.is_empty(cur) || !can_out {
+                return click_none()
+            }
+            carried = cur
+            slot_set(mut cont, mut pinv, slot_idx, FdStack.empty())
+            return ClickOutcome { changed: true, took_pot_output: is_pot_out, dropped: FdStack.empty() }
+        }
+        let c_max: i32 = FdCatalog.max_stack(cat, carried.item_hash)
+        if FdStack.is_empty(cur) {
+            if !can_in {
+                return click_none()
+            }
+            let mv: i32 = if carried.count < c_max { carried.count } else { c_max }
+            slot_set(mut cont, mut pinv, slot_idx, FdStack.new(carried.item_hash, mv, carried.meta_id))
+            carried = FdStack.new(carried.item_hash, carried.count - mv, carried.meta_id)
+            return ClickOutcome { changed: mv > 0i32, took_pot_output: false, dropped: FdStack.empty() }
+        }
+        if FdStack.same_item_meta(cur, carried) {
+            if can_in {
+                let space: i32 = c_max - cur.count
+                if space <= 0i32 {
+                    return click_none()
+                }
+                let mv: i32 = if carried.count < space { carried.count } else { space }
+                slot_set(mut cont, mut pinv, slot_idx, FdStack.new(cur.item_hash, cur.count + mv, cur.meta_id))
+                carried = FdStack.new(carried.item_hash, carried.count - mv, carried.meta_id)
+                return ClickOutcome { changed: true, took_pot_output: false, dropped: FdStack.empty() }
+            }
+            if can_out {
+                // Pulling additional matching output from extract-only slot into cursor.
+                let space: i32 = c_max - carried.count
+                if space <= 0i32 {
+                    return click_none()
+                }
+                let mv: i32 = if cur.count < space { cur.count } else { space }
+                carried = FdStack.new(carried.item_hash, carried.count + mv, carried.meta_id)
+                slot_set(mut cont, mut pinv, slot_idx, FdStack.new(cur.item_hash, cur.count - mv, cur.meta_id))
+                return ClickOutcome { changed: true, took_pot_output: is_pot_out, dropped: FdStack.empty() }
+            }
+            return click_none()
+        }
+        if can_in && can_out && carried.count <= c_max {
+            slot_set(mut cont, mut pinv, slot_idx, carried)
+            carried = cur
+            return ClickOutcome { changed: true, took_pot_output: is_pot_out, dropped: FdStack.empty() }
+        }
+        return click_none()
+    }
+
+    if eff_act == ACT_PICKUP_HALF || eff_act == ACT_PLACE_ONE {
+        if FdStack.is_empty(carried) {
+            if FdStack.is_empty(cur) || !can_out {
+                return click_none()
+            }
+            let take: i32 = (cur.count + 1i32) / 2i32
+            carried = FdStack.new(cur.item_hash, take, cur.meta_id)
+            slot_set(mut cont, mut pinv, slot_idx, FdStack.new(cur.item_hash, cur.count - take, cur.meta_id))
+            return ClickOutcome { changed: true, took_pot_output: is_pot_out, dropped: FdStack.empty() }
+        }
+        let c_max: i32 = FdCatalog.max_stack(cat, carried.item_hash)
+        if can_in {
+            if FdStack.is_empty(cur) {
+                slot_set(mut cont, mut pinv, slot_idx, FdStack.new(carried.item_hash, 1i32, carried.meta_id))
+                carried = FdStack.new(carried.item_hash, carried.count - 1i32, carried.meta_id)
+                return ClickOutcome { changed: true, took_pot_output: false, dropped: FdStack.empty() }
+            }
+            if FdStack.same_item_meta(cur, carried) {
+                if cur.count >= c_max {
+                    return click_none()
+                }
+                slot_set(mut cont, mut pinv, slot_idx, FdStack.new(cur.item_hash, cur.count + 1i32, cur.meta_id))
+                carried = FdStack.new(carried.item_hash, carried.count - 1i32, carried.meta_id)
+                return ClickOutcome { changed: true, took_pot_output: false, dropped: FdStack.empty() }
+            }
+            if can_out && carried.count <= c_max {
+                slot_set(mut cont, mut pinv, slot_idx, carried)
+                carried = cur
+                return ClickOutcome { changed: true, took_pot_output: is_pot_out, dropped: FdStack.empty() }
+            }
+            return click_none()
+        }
+        if can_out && FdStack.same_item_meta(cur, carried) && carried.count < c_max {
+            let space: i32 = c_max - carried.count
+            let mv: i32 = if cur.count < space { cur.count } else { space }
+            carried = FdStack.new(carried.item_hash, carried.count + mv, carried.meta_id)
+            slot_set(mut cont, mut pinv, slot_idx, FdStack.new(cur.item_hash, cur.count - mv, cur.meta_id))
+            return ClickOutcome { changed: true, took_pot_output: is_pot_out, dropped: FdStack.empty() }
+        }
+        return click_none()
+    }
+
+    if eff_act == ACT_QUICK_MOVE {
+        if FdStack.is_empty(cur) || !can_out {
+            return click_none()
+        }
+        if slot_idx < clen {
+            let rem: i32 = insert_into_slots(mut pinv, cat, cur)
+            if rem == cur.count {
+                return click_none()
+            }
+            cont[slot_idx] = FdStack.new(cur.item_hash, rem, cur.meta_id)
+            return ClickOutcome { changed: true, took_pot_output: is_pot_out, dropped: FdStack.empty() }
+        }
+        // Player inventory -> container.
+        let rem: i32 = cur.count
+        if is_pot {
+            if is_serving_container(cur.item_hash, pot_meal_container) {
+                rem = insert_into_slots(mut cont[POT_SLOT_CONTAINER..POT_SLOT_OUTPUT], cat, cur)
+            }
+            if rem > 0i32 {
+                let left: FdStack = FdStack.new(cur.item_hash, rem, cur.meta_id)
+                rem = insert_into_slots(mut cont[0u64..POT_INPUT_SLOTS], cat, left)
+            }
+        } else {
+            rem = insert_into_slots(mut cont, cat, cur)
+        }
+        if rem == cur.count {
+            return click_none()
+        }
+        pinv[slot_idx - clen] = FdStack.new(cur.item_hash, rem, cur.meta_id)
+        return ClickOutcome { changed: true, took_pot_output: false, dropped: FdStack.empty() }
+    }
+
+    if eff_act == ACT_HOTBAR_SWAP {
+        if arg >= 9u8 {
+            return click_none()
+        }
+        let hb_idx: u64 = arg.to_u64()
+        if slot_idx == clen + hb_idx {
+            return click_none()
+        }
+        let hb: FdStack = pinv[hb_idx]
+        if FdStack.is_empty(cur) && FdStack.is_empty(hb) {
+            return click_none()
+        }
+        if !FdStack.is_empty(cur) && !can_out {
+            return click_none()
+        }
+        if !FdStack.is_empty(hb) && !can_in {
+            return click_none()
+        }
+        if !FdStack.is_empty(hb) && hb.count > FdCatalog.max_stack(cat, hb.item_hash) {
+            return click_none()
+        }
+        if !FdStack.is_empty(cur) && cur.count > FdCatalog.max_stack(cat, cur.item_hash) {
+            return click_none()
+        }
+        slot_set(mut cont, mut pinv, slot_idx, hb)
+        pinv[hb_idx] = cur
+        return ClickOutcome { changed: true, took_pot_output: is_pot_out && !FdStack.is_empty(cur), dropped: FdStack.empty() }
+    }
+
+    if eff_act == ACT_DROP {
+        if FdStack.is_empty(cur) || !can_out {
+            return click_none()
+        }
+        let dc: i32 = if arg != 0u8 { cur.count } else { 1i32 }
+        let dropped: FdStack = FdStack.new(cur.item_hash, dc, cur.meta_id)
+        slot_set(mut cont, mut pinv, slot_idx, FdStack.new(cur.item_hash, cur.count - dc, cur.meta_id))
+        return ClickOutcome { changed: true, took_pot_output: is_pot_out, dropped }
+    }
+
+    if eff_act == ACT_CLONE {
+        if !is_creative || !FdStack.is_empty(carried) || FdStack.is_empty(cur) {
+            return click_none()
+        }
+        let ms: i32 = FdCatalog.max_stack(cat, cur.item_hash)
+        carried = FdStack.new(cur.item_hash, ms, cur.meta_id)
+        return ClickOutcome { changed: true, took_pot_output: false, dropped: FdStack.empty() }
+    }
+
+    if eff_act == ACT_PICKUP_MATCHING {
+        if FdStack.is_empty(carried) {
+            return click_none()
+        }
+        let c_max: i32 = FdCatalog.max_stack(cat, carried.item_hash)
+        if carried.count >= c_max {
+            return click_none()
+        }
+        let changed: bool = false
+        let took_out: bool = false
+        // Pass 0: partial stacks; Pass 1: full stacks.
+        let pass: u8 = 0u8
+        while pass < 2u8 && carried.count < c_max {
+            let i: u64 = 0u64
+            while i < total && carried.count < c_max {
+                if slot_can_take(is_pot, i) {
+                    let s: FdStack = slot_get(cont, pinv, i)
+                    if FdStack.same_item_meta(s, carried) {
+                        let is_full: bool = s.count >= c_max
+                        if (pass == 0u8 && !is_full) || (pass == 1u8 && is_full) {
+                            let need: i32 = c_max - carried.count
+                            let mv: i32 = if s.count < need { s.count } else { need }
+                            carried = FdStack.new(carried.item_hash, carried.count + mv, carried.meta_id)
+                            slot_set(mut cont, mut pinv, i, FdStack.new(s.item_hash, s.count - mv, s.meta_id))
+                            changed = true
+                            if is_pot && i == POT_SLOT_OUTPUT {
+                                took_out = true
+                            }
+                        }
+                    }
+                }
+                i += 1u64
+            }
+            pass += 1u8
+        }
+        return ClickOutcome { changed, took_pot_output: took_out, dropped: FdStack.empty() }
+    }
+
+    click_none()
+}
+
+/// Returns `true` when `pinv` + `pot.slots[0..6]` contain enough items to cook `recipe_idx` once.
+pub fn can_fill_cooking_recipe(rb: FdRecipeBook, recipe_idx: u32, pot: CookingPotState, pinv: [FdStack; 36]) -> bool {
+    let ri: u64 = recipe_idx.to_u64()
+    if ri >= rb.cooking.len() {
+        return false
+    }
+    let n: u64 = rb.cooking[ri].ing_count.to_u64()
+    let avail_h: [u64; 42] = [0u64; 42]
+    let avail_c: [i32; 42] = [0i32; 42]
+    let i: u64 = 0u64
+    while i < 6u64 {
+        avail_h[i] = pot.slots[i].item_hash
+        avail_c[i] = pot.slots[i].count
+        i += 1u64
+    }
+    i = 0u64
+    while i < 36u64 {
+        avail_h[6u64 + i] = pinv[i].item_hash
+        avail_c[6u64 + i] = pinv[i].count
+        i += 1u64
+    }
+    // Greedy from most-constrained ingredient (smallest span.len) to least-constrained.
+    let done: [bool; 6] = [false; 6]
+    let step: u64 = 0u64
+    while step < n {
+        let best: u64 = 6u64
+        let best_len: u32 = std.u32.MAX
+        let k: u64 = 0u64
+        while k < n {
+            if !done[k] && rb.cooking[ri].ings[k].len < best_len {
+                best_len = rb.cooking[ri].ings[k].len
+                best = k
+            }
+            k += 1u64
+        }
+        if best >= n { return false }
+        done[best] = true
+        let found: bool = false
+        let s: u64 = 0u64
+        while s < 42u64 {
+            if avail_c[s] > 0i32 && cooking_ing_matches(rb, recipe_idx, best, avail_h[s]) {
+                avail_c[s] -= 1i32
+                found = true
+                break
+            }
+            s += 1u64
+        }
+        if !found { return false }
+        step += 1u64
+    }
+    true
+}
+
+/// Atomically moves 1 set of ingredients for `recipe_idx` from `pinv` into `pot.slots[0..6]`
+/// (plus 1 serving container into slot 7 when available). Zero mutation on failure.
+pub fn fill_cooking_pot_recipe(
+    mut pot: CookingPotState,
+    mut pinv: [FdStack; 36],
+    rb: FdRecipeBook,
+    cat: FdCatalog,
+    recipe_idx: u32,
+) -> bool {
+    let ri: u64 = recipe_idx.to_u64()
+    if ri >= rb.cooking.len() {
+        return false
+    }
+    let staged_inv: [FdStack; 36] = pinv
+    let staged_in: [FdStack; 6] = [FdStack.empty(); 6]
+    // Return current pot inputs into staged_inv first; abort if any cannot fit.
+    let i: u64 = 0u64
+    while i < POT_INPUT_SLOTS {
+        let cur: FdStack = pot.slots[i]
+        if !FdStack.is_empty(cur) {
+            let rem: i32 = insert_into_slots(mut staged_inv, cat, cur)
+            if rem > 0i32 {
+                return false
+            }
+        }
+        i += 1u64
+    }
+    let n: u64 = rb.cooking[ri].ing_count.to_u64()
+    let done: [bool; 6] = [false; 6]
+    let step: u64 = 0u64
+    while step < n {
+        let best: u64 = 6u64
+        let best_len: u32 = std.u32.MAX
+        let k: u64 = 0u64
+        while k < n {
+            if !done[k] && rb.cooking[ri].ings[k].len < best_len {
+                best_len = rb.cooking[ri].ings[k].len
+                best = k
+            }
+            k += 1u64
+        }
+        if best >= n { return false }
+        done[best] = true
+        let found: bool = false
+        let s: u64 = 0u64
+        while s < PLAYER_INV_SLOTS {
+            let st: FdStack = staged_inv[s]
+            if !FdStack.is_empty(st) && cooking_ing_matches(rb, recipe_idx, best, st.item_hash) {
+                staged_in[best] = FdStack.new(st.item_hash, 1i32, st.meta_id)
+                staged_inv[s] = FdStack.new(st.item_hash, st.count - 1i32, st.meta_id)
+                found = true
+                break
+            }
+            s += 1u64
+        }
+        if !found { return false }
+        step += 1u64
+    }
+    // Optional: also pull 1 matching container into slot 7 if empty.
+    let staged_cont: FdStack = pot.slots[POT_SLOT_CONTAINER]
+    let req_c: u64 = rb.cooking[ri].container_hash
+    if req_c != 0u64 && FdStack.is_empty(staged_cont) {
+        let s: u64 = 0u64
+        while s < PLAYER_INV_SLOTS {
+            let st: FdStack = staged_inv[s]
+            if !FdStack.is_empty(st) && st.item_hash == req_c {
+                staged_cont = FdStack.new(st.item_hash, 1i32, st.meta_id)
+                staged_inv[s] = FdStack.new(st.item_hash, st.count - 1i32, st.meta_id)
+                break
+            }
+            s += 1u64
+        }
+    }
+    // Commit atomically.
+    i = 0u64
+    while i < POT_INPUT_SLOTS {
+        pot.slots[i] = staged_in[i]
+        i += 1u64
+    }
+    pot.slots[POT_SLOT_CONTAINER] = staged_cont
+    pinv = staged_inv
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Bounded binary save/load (`FDSV` v1)
+// ---------------------------------------------------------------------------
+
+priv fn sv_put_pos(mut b: std.bytes.Bytes, p: PosKey) {
+    let tmp: [u8; 16] = [0u8; 16]
+    wire.put_i32_le(mut tmp, 0u64, p.dim)
+    wire.put_i32_le(mut tmp, 4u64, p.x)
+    wire.put_i32_le(mut tmp, 8u64, p.y)
+    wire.put_i32_le(mut tmp, 12u64, p.z)
+    b.push_bytes(tmp)
+}
+
+priv fn sv_put_stack(mut b: std.bytes.Bytes, s: FdStack) {
+    if FdStack.is_empty(s) {
+        b.push_u64_le(0u64)
+        b.push_u32_le(0u32)
+        b.push_u32_le(0u32)
+    } else {
+        b.push_u64_le(s.item_hash)
+        b.push_u32_le(s.count.to_u32())
+        b.push_u32_le(s.meta_id)
+    }
+}
+
+priv fn sv_get_pos(src: [u8], mut at: u64) -> Option<PosKey> {
+    if src.len() - at < 16u64 { return .None }
+    let p: PosKey = PosKey {
+        dim: wire.get_i32_le(src, at)
+        x: wire.get_i32_le(src, at + 4u64)
+        y: wire.get_i32_le(src, at + 8u64)
+        z: wire.get_i32_le(src, at + 12u64)
+    }
+    at += 16u64
+    .Some(p)
+}
+
+priv fn sv_get_stack(src: [u8], mut at: u64) -> Option<FdStack> {
+    if src.len() - at < 16u64 { return .None }
+    let h: u64 = wire.get_u64_le(src, at)
+    let c: i32 = wire.get_i32_le(src, at + 8u64)
+    let m: u32 = wire.get_u32_le(src, at + 12u64)
+    at += 16u64
+    if h == 0u64 {
+        if c != 0i32 || m != 0u32 { return .None }
+        return .Some(FdStack.empty())
+    }
+    if c <= 0i32 || c > 99i32 || m == FD_META_INVALID {
+        return .None
+    }
+    .Some(FdStack { item_hash: h, count: c, meta_id: m })
+}
+
+priv fn sv_get_u32(src: [u8], mut at: u64) -> Option<u32> {
+    if src.len() - at < 4u64 { return .None }
+    let v: u32 = wire.get_u32_le(src, at)
+    at += 4u64
+    .Some(v)
+}
+
+priv fn sv_get_u64(src: [u8], mut at: u64) -> Option<u64> {
+    if src.len() - at < 8u64 { return .None }
+    let v: u64 = wire.get_u64_le(src, at)
+    at += 8u64
+    .Some(v)
+}
+
+priv fn sv_get_u8(src: [u8], mut at: u64) -> Option<u8> {
+    if at >= src.len() { return .None }
+    let v: u8 = src[at]
+    at += 1u64
+    .Some(v)
+}
+
+/// Encodes `FdWorld` into a checksummed `FDSV` v1 binary blob (never stores UI state).
+pub fn encode_world_save(w: FdWorld) -> Vec<u8> {
+    let p: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512u64)
+
+    p.push_u32_le(w.stoves.len().to_u32())
+    let i: u64 = 0u64
+    while i < w.stoves.len() {
+        let s: StoveState = w.stoves[i]
+        sv_put_pos(mut p, s.pos)
+        p.push_byte(s.facing)
+        p.push_byte(if s.lit { 1u8 } else { 0u8 })
+        let k: u64 = 0u64
+        while k < STOVE_SLOTS {
+            sv_put_stack(mut p, s.slots[k])
+            p.push_u32_le(s.progress[k])
+            p.push_u32_le(s.total[k])
+            k += 1u64
+        }
+        i += 1u64
+    }
+
+    p.push_u32_le(w.pots.len().to_u32())
+    i = 0u64
+    while i < w.pots.len() {
+        let pot: CookingPotState = w.pots[i]
+        sv_put_pos(mut p, pot.pos)
+        p.push_byte(pot.facing)
+        p.push_byte(pot.support)
+        p.push_u64_le(pot.meal_container)
+        p.push_u32_le(pot.cook_time)
+        p.push_u32_le(pot.cook_time_total)
+        p.push_u64_le(pot.stored_xp_x1000)
+        let k: u64 = 0u64
+        while k < POT_TOTAL_SLOTS {
+            sv_put_stack(mut p, pot.slots[k])
+            k += 1u64
+        }
+        i += 1u64
+    }
+
+    p.push_u32_le(w.skillets.len().to_u32())
+    i = 0u64
+    while i < w.skillets.len() {
+        let sk: SkilletState = w.skillets[i]
+        sv_put_pos(mut p, sk.pos)
+        p.push_byte(sk.facing)
+        p.push_byte(if sk.support { 1u8 } else { 0u8 })
+        p.push_byte(sk.fire_aspect)
+        p.push_u32_le(sk.skillet_meta_id)
+        sv_put_stack(mut p, sk.stored)
+        p.push_u32_le(sk.cook_time)
+        p.push_u32_le(sk.cook_time_total)
+        i += 1u64
+    }
+
+    p.push_u32_le(w.boards.len().to_u32())
+    i = 0u64
+    while i < w.boards.len() {
+        let cb: CuttingBoardState = w.boards[i]
+        sv_put_pos(mut p, cb.pos)
+        p.push_byte(cb.facing)
+        p.push_byte(if cb.is_carved { 1u8 } else { 0u8 })
+        sv_put_stack(mut p, cb.stored)
+        i += 1u64
+    }
+
+    p.push_u32_le(w.containers.len().to_u32())
+    i = 0u64
+    while i < w.containers.len() {
+        let c: Container27State = w.containers[i]
+        sv_put_pos(mut p, c.pos)
+        p.push_byte(c.kind)
+        p.push_byte(c.facing)
+        p.push_byte(if c.enabled { 1u8 } else { 0u8 })
+        p.push_u16_le(c.cooldown)
+        p.push_u64_le(c.block_hash)
+        let k: u64 = 0u64
+        while k < C27_SLOTS {
+            sv_put_stack(mut p, c.slots[k])
+            k += 1u64
+        }
+        i += 1u64
+    }
+
+    p.push_u32_le(w.food_blocks.len().to_u32())
+    i = 0u64
+    while i < w.food_blocks.len() {
+        let fb: FoodBlockState = w.food_blocks[i]
+        sv_put_pos(mut p, fb.pos)
+        p.push_u64_le(fb.block_hash)
+        p.push_byte(fb.facing)
+        p.push_byte(if fb.is_pie { 1u8 } else { 0u8 })
+        p.push_byte(fb.value)
+        i += 1u64
+    }
+
+    p.push_u32_le(w.soil_crops.len().to_u32())
+    i = 0u64
+    while i < w.soil_crops.len() {
+        let sc: SoilCropState = w.soil_crops[i]
+        sv_put_pos(mut p, sc.pos)
+        p.push_u64_le(sc.block_hash)
+        p.push_byte(sc.kind)
+        p.push_byte(sc.stage)
+        i += 1u64
+    }
+
+    p.push_u32_le(w.pot_meals.len().to_u32())
+    i = 0u64
+    while i < w.pot_meals.len() {
+        let pm: PotMealEntry = w.pot_meals[i]
+        p.push_u32_le(pm.meta_id)
+        sv_put_stack(mut p, pm.meal)
+        p.push_u64_le(pm.container_hash)
+        i += 1u64
+    }
+
+    let pv: [u8] = p.view_of()
+    let csum: u64 = prim.id_hash_full(pv)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(SAVE_HEADER_BYTES + pv.len())
+    out.push_u32_le(SAVE_MAGIC)
+    out.push_u32_le(SAVE_VERSION)
+    out.push_u32_le(pv.len().to_u32())
+    out.push_u32_le(0u32)
+    out.push_u64_le(csum)
+    out.push_bytes(pv)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Decodes and validates an `FDSV` v1 binary blob, returning `.None` on any corruption or truncation.
+pub fn decode_world_save(raw: [u8]) -> Option<FdWorld> {
+    if raw.len() < SAVE_HEADER_BYTES {
+        return .None
+    }
+    if wire.get_u32_le(raw, 0u64) != SAVE_MAGIC || wire.get_u32_le(raw, 4u64) != SAVE_VERSION {
+        return .None
+    }
+    let plen: u64 = wire.get_u32_le(raw, 8u64).to_u64()
+    if wire.get_u32_le(raw, 12u64) != 0u32 || SAVE_HEADER_BYTES + plen != raw.len() {
+        return .None
+    }
+    let expected: u64 = wire.get_u64_le(raw, 16u64)
+    let src: [u8] = raw[SAVE_HEADER_BYTES..raw.len()]
+    if prim.id_hash_full(src) != expected {
+        return .None
+    }
+    let at: u64 = 0u64
+    let w: FdWorld = FdWorld.new()
+
+    let .Some(n_stoves) = sv_get_u32(src, mut at) else { return .None }
+    if n_stoves > MAX_SAVED_PER_KIND { return .None }
+    let i: u32 = 0u32
+    while i < n_stoves {
+        let .Some(pos) = sv_get_pos(src, mut at) else { return .None }
+        let .Some(facing) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(lit_b) = sv_get_u8(src, mut at) else { return .None }
+        if facing >= 6u8 || lit_b > 1u8 { return .None }
+        let s: StoveState = StoveState.new(pos, facing, lit_b == 1u8)
+        let k: u64 = 0u64
+        while k < STOVE_SLOTS {
+            let .Some(st) = sv_get_stack(src, mut at) else { return .None }
+            let .Some(pr) = sv_get_u32(src, mut at) else { return .None }
+            let .Some(tt) = sv_get_u32(src, mut at) else { return .None }
+            s.slots[k] = st
+            s.progress[k] = pr
+            s.total[k] = tt
+            k += 1u64
+        }
+        w.stoves.push(s)
+        i += 1u32
+    }
+
+    let .Some(n_pots) = sv_get_u32(src, mut at) else { return .None }
+    if n_pots > MAX_SAVED_PER_KIND { return .None }
+    i = 0u32
+    while i < n_pots {
+        let .Some(pos) = sv_get_pos(src, mut at) else { return .None }
+        let .Some(facing) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(sup) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(mc) = sv_get_u64(src, mut at) else { return .None }
+        let .Some(ct) = sv_get_u32(src, mut at) else { return .None }
+        let .Some(ctt) = sv_get_u32(src, mut at) else { return .None }
+        let .Some(xp) = sv_get_u64(src, mut at) else { return .None }
+        if facing >= 6u8 || sup > SUPPORT_TRAY { return .None }
+        let pot: CookingPotState = CookingPotState.new(pos, facing)
+        pot.support = sup
+        pot.meal_container = mc
+        pot.cook_time = ct
+        pot.cook_time_total = ctt
+        pot.stored_xp_x1000 = xp
+        let k: u64 = 0u64
+        while k < POT_TOTAL_SLOTS {
+            let .Some(st) = sv_get_stack(src, mut at) else { return .None }
+            pot.slots[k] = st
+            k += 1u64
+        }
+        w.pots.push(pot)
+        i += 1u32
+    }
+
+    let .Some(n_sk) = sv_get_u32(src, mut at) else { return .None }
+    if n_sk > MAX_SAVED_PER_KIND { return .None }
+    i = 0u32
+    while i < n_sk {
+        let .Some(pos) = sv_get_pos(src, mut at) else { return .None }
+        let .Some(facing) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(sup) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(fa) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(mid) = sv_get_u32(src, mut at) else { return .None }
+        let .Some(st) = sv_get_stack(src, mut at) else { return .None }
+        let .Some(ct) = sv_get_u32(src, mut at) else { return .None }
+        let .Some(ctt) = sv_get_u32(src, mut at) else { return .None }
+        if facing >= 6u8 || sup > 1u8 || mid == FD_META_INVALID { return .None }
+        let sk: SkilletState = SkilletState.new(pos, facing, mid, fa)
+        sk.support = sup == 1u8
+        sk.stored = st
+        sk.cook_time = ct
+        sk.cook_time_total = ctt
+        w.skillets.push(sk)
+        i += 1u32
+    }
+
+    let .Some(n_cb) = sv_get_u32(src, mut at) else { return .None }
+    if n_cb > MAX_SAVED_PER_KIND { return .None }
+    i = 0u32
+    while i < n_cb {
+        let .Some(pos) = sv_get_pos(src, mut at) else { return .None }
+        let .Some(facing) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(carved) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(st) = sv_get_stack(src, mut at) else { return .None }
+        if facing >= 6u8 || carved > 1u8 { return .None }
+        let cb: CuttingBoardState = CuttingBoardState.new(pos, facing)
+        cb.is_carved = carved == 1u8
+        cb.stored = st
+        w.boards.push(cb)
+        i += 1u32
+    }
+
+    let .Some(n_c27) = sv_get_u32(src, mut at) else { return .None }
+    if n_c27 > MAX_SAVED_PER_KIND { return .None }
+    i = 0u32
+    while i < n_c27 {
+        let .Some(pos) = sv_get_pos(src, mut at) else { return .None }
+        let .Some(kind) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(facing) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(en) = sv_get_u8(src, mut at) else { return .None }
+        if src.len() - at < 2u64 { return .None }
+        let cd: u16 = wire.get_u16_le(src, at)
+        at += 2u64
+        let .Some(bh) = sv_get_u64(src, mut at) else { return .None }
+        if kind > C27_BASKET || facing >= 6u8 || en > 1u8 || bh == 0u64 { return .None }
+        let c: Container27State = Container27State.new(pos, kind, facing, bh)
+        c.enabled = en == 1u8
+        c.cooldown = cd
+        let k: u64 = 0u64
+        while k < C27_SLOTS {
+            let .Some(st) = sv_get_stack(src, mut at) else { return .None }
+            c.slots[k] = st
+            k += 1u64
+        }
+        w.containers.push(c)
+        i += 1u32
+    }
+
+    let .Some(n_fb) = sv_get_u32(src, mut at) else { return .None }
+    if n_fb > MAX_SAVED_PER_KIND { return .None }
+    i = 0u32
+    while i < n_fb {
+        let .Some(pos) = sv_get_pos(src, mut at) else { return .None }
+        let .Some(bh) = sv_get_u64(src, mut at) else { return .None }
+        let .Some(facing) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(ip) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(val) = sv_get_u8(src, mut at) else { return .None }
+        if facing >= 6u8 || ip > 1u8 || val > 8u8 || bh == 0u64 { return .None }
+        w.food_blocks.push(FoodBlockState { pos, block_hash: bh, facing, is_pie: ip == 1u8, value: val })
+        i += 1u32
+    }
+
+    let .Some(n_sc) = sv_get_u32(src, mut at) else { return .None }
+    if n_sc > MAX_SAVED_PER_KIND { return .None }
+    i = 0u32
+    while i < n_sc {
+        let .Some(pos) = sv_get_pos(src, mut at) else { return .None }
+        let .Some(bh) = sv_get_u64(src, mut at) else { return .None }
+        let .Some(kind) = sv_get_u8(src, mut at) else { return .None }
+        let .Some(stage) = sv_get_u8(src, mut at) else { return .None }
+        if kind > SC_CROP || stage > 7u8 || bh == 0u64 { return .None }
+        w.soil_crops.push(SoilCropState { pos, block_hash: bh, kind, stage })
+        i += 1u32
+    }
+
+    let .Some(n_pm) = sv_get_u32(src, mut at) else { return .None }
+    if n_pm > MAX_SAVED_PER_KIND { return .None }
+    i = 0u32
+    while i < n_pm {
+        let .Some(mid) = sv_get_u32(src, mut at) else { return .None }
+        let .Some(meal) = sv_get_stack(src, mut at) else { return .None }
+        let .Some(ch) = sv_get_u64(src, mut at) else { return .None }
+        if mid == 0u32 || mid == FD_META_INVALID || FdStack.is_empty(meal) { return .None }
+        w.pot_meals.push(PotMealEntry { meta_id: mid, meal, container_hash: ch })
+        i += 1u32
+    }
+
+    if at != src.len() {
+        return .None
+    }
+    .Some(move w)
+}
+
+// ---------------------------------------------------------------------------
+// Bounded, fail-closed C2S / S2C packet codecs
+// ---------------------------------------------------------------------------
+
+/// Client-to-server packet variants on `FD_CHAN_C2S`.
+@derive(Copy, Eq)
+pub enum FdC2s {
+    /// Container slot click (never carries client-supplied item stacks or counts).
+    SlotClick {
+        /// Open screen ID (`SCREEN_*`).
+        pub screen_id: u16
+        /// Target workstation position.
+        pub pos: PosKey
+        /// Combined slot index (`0..cont_len+36`).
+        pub slot_idx: u16
+        /// `ACT_*` action code.
+        pub action: u8
+        /// Action argument (hotbar slot `0..=8` or drop-all flag `0..=1`).
+        pub arg: u8
+    }
+    /// Cooking Pot Recipe Book fill request.
+    RecipeFill {
+        /// Target Cooking Pot position.
+        pub pos: PosKey
+        /// Index into `FdRecipeBook.cooking` (`0..28`).
+        pub recipe_idx: u16
+    }
+    /// Request to close the active screen and refund any carried stack.
+    CloseScreen {
+        /// Screen ID being closed.
+        pub screen_id: u16
+    }
+    /// Request to flip food in a currently held, cooking Skillet.
+    FlipSkillet
+}
+
+/// Server-to-client packet variants on `FD_CHAN_S2C`.
+@derive(Copy, Eq)
+pub enum FdS2c {
+    /// Triggers bone-meal growth particles at a Rich Soil-boosted plant.
+    RichSoilBoost {
+        /// Boosted plant position.
+        pub pos: PosKey
+    }
+    /// Notifies a client that its open screen was closed by the server.
+    ScreenClosed {
+        /// Closed screen ID.
+        pub screen_id: u16
+    }
+}
+
+/// Encodes an `FdC2s` packet into `out` (at least 28 bytes), returning bytes written (`0` on error).
+pub fn encode_c2s(pkt: FdC2s, mut out: [u8]) -> u64 {
+    if out.len() < 28u64 {
+        return 0u64
+    }
+    wire.put_u16_le(mut out, 0u64, NET_MAGIC)
+    out[2u64] = NET_VERSION
+    match pkt {
+        .SlotClick { screen_id, pos, slot_idx, action, arg } => {
+            out[3u64] = 1u8
+            wire.put_u16_le(mut out, 4u64, screen_id)
+            wire.put_u16_le(mut out, 6u64, slot_idx)
+            wire.put_i32_le(mut out, 8u64, pos.dim)
+            wire.put_i32_le(mut out, 12u64, pos.x)
+            wire.put_i32_le(mut out, 16u64, pos.y)
+            wire.put_i32_le(mut out, 20u64, pos.z)
+            out[24u64] = action
+            out[25u64] = arg
+            26u64
+        }
+        .RecipeFill { pos, recipe_idx } => {
+            out[3u64] = 2u8
+            wire.put_u16_le(mut out, 4u64, recipe_idx)
+            wire.put_i32_le(mut out, 6u64, pos.dim)
+            wire.put_i32_le(mut out, 10u64, pos.x)
+            wire.put_i32_le(mut out, 14u64, pos.y)
+            wire.put_i32_le(mut out, 18u64, pos.z)
+            22u64
+        }
+        .CloseScreen { screen_id } => {
+            out[3u64] = 3u8
+            wire.put_u16_le(mut out, 4u64, screen_id)
+            6u64
+        }
+        .FlipSkillet => {
+            out[3u64] = 4u8
+            4u64
+        }
+    }
+}
+
+/// Decodes and strictly validates an `FdC2s` packet; rejects wrong lengths, magic, version, or ranges.
+pub fn decode_c2s(raw: [u8]) -> Option<FdC2s> {
+    if raw.len() < 4u64 || wire.get_u16_le(raw, 0u64) != NET_MAGIC || raw[2u64] != NET_VERSION {
+        return .None
+    }
+    match raw[3u64] {
+        1u8 => {
+            if raw.len() != 26u64 { return .None }
+            let sid: u16 = wire.get_u16_le(raw, 4u64)
+            let sidx: u16 = wire.get_u16_le(raw, 6u64)
+            if sid < SCREEN_COOKING_POT || sid > SCREEN_BASKET { return .None }
+            let max_slots: u16 = if sid == SCREEN_COOKING_POT { 45u16 } else { 63u16 }
+            if sidx >= max_slots { return .None }
+            let action: u8 = raw[24u64]
+            let arg: u8 = raw[25u64]
+            if action == 0u8 || action > ACT_PICKUP_MATCHING { return .None }
+            if action == ACT_HOTBAR_SWAP && arg >= 9u8 { return .None }
+            if action == ACT_DROP && arg > 1u8 { return .None }
+            let pos: PosKey = pos_key(
+                wire.get_i32_le(raw, 8u64),
+                wire.get_i32_le(raw, 12u64),
+                wire.get_i32_le(raw, 16u64),
+                wire.get_i32_le(raw, 20u64),
+            )
+            .Some(.SlotClick { screen_id: sid, pos, slot_idx: sidx, action, arg })
+        }
+        2u8 => {
+            if raw.len() != 22u64 { return .None }
+            let ridx: u16 = wire.get_u16_le(raw, 4u64)
+            if ridx.to_u32() >= FD_COOKING_RECIPE_COUNT { return .None }
+            let pos: PosKey = pos_key(
+                wire.get_i32_le(raw, 6u64),
+                wire.get_i32_le(raw, 10u64),
+                wire.get_i32_le(raw, 14u64),
+                wire.get_i32_le(raw, 18u64),
+            )
+            .Some(.RecipeFill { pos, recipe_idx: ridx })
+        }
+        3u8 => {
+            if raw.len() != 6u64 { return .None }
+            let sid: u16 = wire.get_u16_le(raw, 4u64)
+            if sid < SCREEN_COOKING_POT || sid > SCREEN_BASKET { return .None }
+            .Some(.CloseScreen { screen_id: sid })
+        }
+        4u8 => {
+            if raw.len() != 4u64 { return .None }
+            .Some(.FlipSkillet)
+        }
+        _ => .None,
+    }
+}
+
+/// Encodes an `FdS2c` packet into `out` (at least 20 bytes), returning bytes written.
+pub fn encode_s2c(pkt: FdS2c, mut out: [u8]) -> u64 {
+    if out.len() < 20u64 {
+        return 0u64
+    }
+    wire.put_u16_le(mut out, 0u64, NET_MAGIC)
+    out[2u64] = NET_VERSION
+    match pkt {
+        .RichSoilBoost { pos } => {
+            out[3u64] = 1u8
+            wire.put_i32_le(mut out, 4u64, pos.dim)
+            wire.put_i32_le(mut out, 8u64, pos.x)
+            wire.put_i32_le(mut out, 12u64, pos.y)
+            wire.put_i32_le(mut out, 16u64, pos.z)
+            20u64
+        }
+        .ScreenClosed { screen_id } => {
+            out[3u64] = 2u8
+            wire.put_u16_le(mut out, 4u64, screen_id)
+            6u64
+        }
+    }
+}
+
+/// Decodes and strictly validates an `FdS2c` packet.
+pub fn decode_s2c(raw: [u8]) -> Option<FdS2c> {
+    if raw.len() < 4u64 || wire.get_u16_le(raw, 0u64) != NET_MAGIC || raw[2u64] != NET_VERSION {
+        return .None
+    }
+    match raw[3u64] {
+        1u8 => {
+            if raw.len() != 20u64 { return .None }
+            .Some(.RichSoilBoost {
+                pos: pos_key(
+                    wire.get_i32_le(raw, 4u64),
+                    wire.get_i32_le(raw, 8u64),
+                    wire.get_i32_le(raw, 12u64),
+                    wire.get_i32_le(raw, 16u64),
+                )
+            })
+        }
+        2u8 => {
+            if raw.len() != 6u64 { return .None }
+            let sid: u16 = wire.get_u16_le(raw, 4u64)
+            if sid < SCREEN_COOKING_POT || sid > SCREEN_BASKET { return .None }
+            .Some(.ScreenClosed { screen_id: sid })
+        }
+        _ => .None,
+    }
+}
+
+/// Returns `true` when a player at `(pdim, ppos)` is alive and within `8.0` blocks of `target`.
+pub fn is_player_within_reach(pdim: i32, ppos: marrow.Vec3d, alive: bool, target: PosKey) -> bool {
+    if !alive || pdim != target.dim {
+        return false
+    }
+    if !std.f64.is_finite(ppos.x) || !std.f64.is_finite(ppos.y) || !std.f64.is_finite(ppos.z) {
+        return false
+    }
+    let dx: f64 = ppos.x - (target.x.to_f64() + 0.5)
+    let dy: f64 = ppos.y - (target.y.to_f64() + 0.5)
+    let dz: f64 = ppos.z - (target.z.to_f64() + 0.5)
+    let d2: f64 = dx * dx + dy * dy + dz * dz
+    std.f64.is_finite(d2) && d2 <= MAX_GUI_REACH_SQ
+}

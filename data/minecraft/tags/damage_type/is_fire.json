@@ -1,0 +1,9 @@
+{
+  "values": [
+    {
+      "id": "farmersdelight:stove_burn",
+      "required": false
+    }
+  ],
+  "replace": false
+}

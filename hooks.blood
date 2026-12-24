@@ -1,0 +1,1973 @@
+namespace farmersdelight
+
+// SDK v3 lifecycle hook entrypoints anchored via `marrow.StateLease` over an
+// 8-byte `std.Box<FdLiveState>` (keeps JVM render-thread stack frames tiny).
+//
+// All UI/screen state is strictly session-only and cleared on `on_world_load`
+// (Loaded, Absent, and Failed), `on_player_leave`, and `on_shutdown`.
+
+priv const MAX_C2S_PER_TICK: u32 = 32u32
+priv const MAX_SAVE_BYTES: u64 = 1_048_576u64
+priv const PENDING_SLOT_GUARD_TICKS: u64 = 6u64
+
+/// Pending `set_player_slot` write used to ignore stale host-mirror echoes.
+@derive(Copy, Eq)
+pub struct PendingSlotWrite {
+    /// Expected stack written to the host.
+    pub expected: FdStack
+    /// Server tick until which stale mirror values are ignored.
+    pub until_tick: u64
+}
+
+/// Live mutable mod state stored on the heap behind `std.Box<FdLiveState>`.
+pub struct FdLiveState {
+    /// Whether `on_init` has completed.
+    pub initialized: bool
+    /// Whether `on_server_tick` has run in this process (integrated server vs remote client).
+    pub has_local_server: bool
+    /// Whether the last `on_world_load` failed (blocks overwriting a good save with empty state).
+    pub load_failed: bool
+    /// Whether `world` has unsaved changes.
+    pub dirty: bool
+    /// Monotonic server tick counter.
+    pub server_tick: u64
+    /// Monotonic client tick counter.
+    pub client_tick: u64
+    /// Deterministic PRNG seeded from `Core.rng_seed()`.
+    pub rng: prim.SplitMix64
+    /// Active configuration (23 upstream options).
+    pub cfg: FdConfig
+    /// Precomputed item/food/tool/compost/fuel lookup catalog.
+    pub cat: FdCatalog
+    /// Precomputed flat-CSR recipe book (28 cooking + 105 cutting + 16 campfire).
+    pub rb: FdRecipeBook
+    /// Persistent world workstation and block state.
+    pub world: FdWorld
+    /// Cached `raw_biome_id -> BIOME_*` lookup table from `Data.registry_ids`.
+    pub biome_buckets: Vec<u8>
+
+    // --- Strictly session-only UI & open-container state (never saved) ---
+    /// Currently open screen ID (`SCREEN_NONE`, `SCREEN_COOKING_POT`, `SCREEN_CABINET`, `SCREEN_BASKET`).
+    pub active_screen: u16
+    /// Position of the open workstation.
+    pub active_pos: PosKey
+    /// Player entity ID holding the open screen.
+    pub active_player: u32
+    /// Client tick when the screen opened (guards against `gui_screen_open` race).
+    pub screen_opened_tick: u64
+    /// Whether the host `MarrowScreen` has been observed open for the current session.
+    pub saw_host_screen_open: bool
+    /// Whether the client requested closing the screen and awaits server refund/close.
+    pub pending_srv_close: bool
+    /// Cursor-carried stack for the open screen (server-authoritative, refunded on close).
+    pub carried: FdStack
+    /// Cached 36-slot player inventory snapshot for the open screen.
+    pub pinv: [FdStack; 36]
+    /// Stale-echo guards for recent `set_player_slot` writes.
+    pub pinv_guard: [PendingSlotWrite; 36]
+    /// Recipe Book drawer UI state.
+    pub rbook_ui: RecipeBookUi
+    /// Queued local C2S actions (integrated server path; validated by `hk_handle_c2s`).
+    pub pending_c2s: Vec<FdC2s>
+    /// Previous-frame Escape key state for edge detection.
+    pub prev_esc_down: bool
+    /// Previous-frame E key state for edge detection.
+    pub prev_e_down: bool
+    /// Per-tick C2S packet counter for rate limiting.
+    pub c2s_this_tick: u32
+    /// Deferred world drops when the command ring is temporarily full.
+    pub pending_drops: Vec<(PosKey, FdStack)>
+}
+
+/// Thin heap-boxed anchor stored in `marrow.StateLease` (single `std.Box` handle, no large stack copy).
+pub struct FdStateAnchor {
+    /// Heap-allocated live state.
+    pub inner: std.Box<FdLiveState>
+}
+
+priv fn hk_empty_guard() -> PendingSlotWrite {
+    PendingSlotWrite { expected: FdStack.empty(), until_tick: 0u64 }
+}
+
+priv fn hk_new_live_state() -> FdLiveState {
+    FdLiveState {
+        initialized: false
+        has_local_server: false
+        load_failed: false
+        dirty: false
+        server_tick: 0u64
+        client_tick: 0u64
+        rng: prim.SplitMix64.new(0x4644_3133_3400_0001u64)
+        cfg: FdConfig.defaults()
+        cat: FdCatalog.new()
+        rb: FdRecipeBook.new()
+        world: FdWorld.new()
+        biome_buckets: Vec.new<u8>()
+        active_screen: SCREEN_NONE
+        active_pos: pos_key(0i32, 0i32, 0i32, 0i32)
+        active_player: 0u32
+        screen_opened_tick: 0u64
+        saw_host_screen_open: false
+        pending_srv_close: false
+        carried: FdStack.empty()
+        pinv: [FdStack.empty(); 36]
+        pinv_guard: [hk_empty_guard(); 36]
+        rbook_ui: RecipeBookUi.new()
+        pending_c2s: Vec.new<FdC2s>()
+        prev_esc_down: false
+        prev_e_down: false
+        c2s_this_tick: 0u32
+        pending_drops: Vec.new<(PosKey, FdStack)>()
+    }
+}
+
+priv fn hk_new_anchor() -> FdStateAnchor {
+    FdStateAnchor { inner: std.Box.new<FdLiveState>(hk_new_live_state()) }
+}
+
+priv fn hk_claim() -> Option<marrow.StateLease<FdStateAnchor>> needs { marrow.Core } {
+    marrow.state_claim<FdStateAnchor>(|| hk_new_anchor())
+}
+
+priv fn hk_release(move lease: marrow.StateLease<FdStateAnchor>) {
+    marrow.state_release<FdStateAnchor>(move lease)
+}
+
+priv fn hk_clear_ui_only(mut st: FdLiveState) {
+    st.active_screen = SCREEN_NONE
+    st.active_pos = pos_key(0i32, 0i32, 0i32, 0i32)
+    st.active_player = 0u32
+    st.screen_opened_tick = 0u64
+    st.saw_host_screen_open = false
+    st.pending_srv_close = false
+    st.carried = FdStack.empty()
+    st.pinv = [FdStack.empty(); 36]
+    st.pinv_guard = [hk_empty_guard(); 36]
+    RecipeBookUi.reset(mut st.rbook_ui)
+    st.pending_c2s.clear()
+}
+
+priv fn hk_hud_hidden() -> bool needs { marrow.Core } {
+    let raw: str = marrow.Core.cfg_get_str("hud.hidden", "")
+    raw == "true" || raw == "1" || raw == "yes"
+}
+
+priv fn hk_state_name(state_id: u32) -> str needs { marrow.WorldRead } {
+    if state_id == 0u32 {
+        return "minecraft:air".clone()
+    }
+    let buf: [u8; 192] = [0u8; 192]
+    let n: i64 = marrow.WorldRead.block_state_name(state_id, mut buf)
+    if n <= 0i64 {
+        return "".clone()
+    }
+    let len: u64 = if n.to_u64() > buf.len() { buf.len() } else { n.to_u64() }
+    std.text.from_utf8_slice(buf[0u64..len]) ?? "".clone()
+}
+
+priv fn hk_block_state_name_at(dim: i32, x: i32, y: i32, z: i32) -> str needs { marrow.WorldRead } {
+    hk_state_name(marrow.WorldRead.get_block(dim, x, y, z))
+}
+
+priv fn hk_set_state_by_name(dim: i32, x: i32, y: i32, z: i32, name: str) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if marrow.WorldRead.block_state_id(name) is .Some(sid) {
+        marrow.WorldWrite.set_block(dim, x, y, z, sid)
+        return true
+    }
+    false
+}
+
+priv fn hk_set_mod_block(dim: i32, x: i32, y: i32, z: i32, path: str) -> bool needs { marrow.Data, marrow.WorldWrite } {
+    if marrow.Data.find_def_id(content.TBL_BLOCK.to_u8(), fd_hash(path)) is .Some(idx) {
+        marrow.WorldWrite.set_block(dim, x, y, z, marrow.mod_block_state(idx))
+        return true
+    }
+    false
+}
+
+priv fn hk_is_heated(dim: i32, x: i32, y: i32, z: i32, world: FdWorld) -> bool needs { marrow.WorldRead } {
+    // Check tracked Stove directly below first (avoids 1-tick mirror lag on ignite/extinguish).
+    if FdWorld.find_stove(world, pos_key(dim, x, y - 1i32, z)) is .Some(si) {
+        return world.stoves[si].lit
+    }
+    let below: str = hk_block_state_name_at(dim, x, y - 1i32, z)
+    if is_heat_source_state_name(below) {
+        return true
+    }
+    if is_heat_conductor_state_name(below) {
+        if FdWorld.find_stove(world, pos_key(dim, x, y - 2i32, z)) is .Some(si2) {
+            return world.stoves[si2].lit
+        }
+        let below2: str = hk_block_state_name_at(dim, x, y - 2i32, z)
+        return is_heat_source_state_name(below2)
+    }
+    false
+}
+
+priv fn hk_play_sound(sound_hash: u64, pos: PosKey, vol: f32, pitch: f32) needs { marrow.WorldWrite } {
+    if sound_hash == 0u64 {
+        return
+    }
+    let p: marrow.Vec3d = marrow.Vec3d {
+        x: pos.x.to_f64() + 0.5
+        y: pos.y.to_f64() + 0.5
+        z: pos.z.to_f64() + 0.5
+    }
+    marrow.WorldWrite.play_sound(sound_hash, 0u64, pos.dim, p, vol, pitch, 0u16)
+}
+
+priv fn hk_drop_at(mut st: FdLiveState, pos: PosKey, stack: FdStack, dy: f64) needs { marrow.WorldWrite } {
+    if FdStack.is_empty(stack) {
+        return
+    }
+    let wp: marrow.Vec3d = marrow.Vec3d {
+        x: pos.x.to_f64() + 0.5
+        y: pos.y.to_f64() + dy
+        z: pos.z.to_f64() + 0.5
+    }
+    let eid: ai.EntityId = marrow.WorldWrite.drop_item(pos.dim, wp, stack_to_drop_resource(stack))
+    if eid.bits == 0u64 && st.pending_drops.len() < 512u64 {
+        st.pending_drops.push((pos, stack))
+    }
+}
+
+priv fn hk_flush_pending_drops(mut st: FdLiveState) needs { marrow.WorldWrite } {
+    if st.pending_drops.is_empty() {
+        return
+    }
+    let list: Vec<(PosKey, FdStack)> = std.mem.replace<Vec<(PosKey, FdStack)>>(mut st.pending_drops, Vec.new<(PosKey, FdStack)>())
+    let i: u64 = 0u64
+    while i < list.len() {
+        let (pos, stack) = list[i]
+        hk_drop_at(mut st, pos, stack, 0.5)
+        i += 1u64
+    }
+}
+
+priv fn hk_resolve_player(pid: u32) -> u32 needs { marrow.WorldRead } {
+    if pid != 0u32 {
+        return pid
+    }
+    let buf: [u32; 8] = [0u32; 8]
+    let n: u32 = marrow.WorldRead.player_list(mut buf)
+    if n > 0u32 { buf[0u64] } else { 0u32 }
+}
+
+priv fn hk_held_slot(pid: u32, ev: marrow.EventContext) -> u16 needs { marrow.WorldRead } {
+    if ev.hand != 0u8 || (ev.flags & FD_EV_OFFHAND) != 0u32 {
+        return PLAYER_OFFHAND_SLOT
+    }
+    let sel: u32 = marrow.WorldRead.player_selected_slot(pid.to_u64())
+    if sel < 9u32 { sel.to_u16() } else { 0u16 }
+}
+
+priv fn hk_consume_held(pid: u32, slot: u16, expected_hash: u64, count: i32, is_creative: bool) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if is_creative || count <= 0i32 {
+        return true
+    }
+    let cur: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, slot))
+    if FdStack.is_empty(cur) || cur.item_hash != expected_hash || cur.count < count {
+        return false
+    }
+    let next: FdStack = FdStack.new(cur.item_hash, cur.count - count, cur.meta_id)
+    marrow.WorldWrite.set_player_slot(pid, slot, stack_to_handle(next))
+}
+
+priv fn hk_give_or_drop(mut st: FdLiveState, pid: u32, fallback_pos: PosKey, stack: FdStack) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if FdStack.is_empty(stack) {
+        return
+    }
+    let rem: i32 = stack.count
+    let max_s: i32 = FdCatalog.max_stack(st.cat, stack.item_hash)
+    if pid != 0u32 {
+        // Pass 1: merge into matching slots.
+        let s: u16 = 0u16
+        while s < 36u16 && rem > 0i32 {
+            let cur: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, s))
+            if FdStack.same_item_meta(cur, stack) && cur.count < max_s {
+                let mv: i32 = if rem < max_s - cur.count { rem } else { max_s - cur.count }
+                let next: FdStack = FdStack.new(cur.item_hash, cur.count + mv, cur.meta_id)
+                if marrow.WorldWrite.set_player_slot(pid, s, stack_to_handle(next)) {
+                    rem -= mv
+                }
+            }
+            s += 1u16
+        }
+        // Pass 2: empty slots.
+        s = 0u16
+        while s < 36u16 && rem > 0i32 {
+            let cur: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, s))
+            if FdStack.is_empty(cur) {
+                let mv: i32 = if rem < max_s { rem } else { max_s }
+                let next: FdStack = FdStack.new(stack.item_hash, mv, stack.meta_id)
+                if marrow.WorldWrite.set_player_slot(pid, s, stack_to_handle(next)) {
+                    rem -= mv
+                }
+            }
+            s += 1u16
+        }
+    }
+    if rem > 0i32 {
+        hk_drop_at(mut st, fallback_pos, FdStack.new(stack.item_hash, rem, stack.meta_id), 0.5)
+    }
+}
+
+priv fn hk_player_enchant_level(pid: u32, slot: u16, ench_hash: u64) -> u32 needs { marrow.WorldRead } {
+    if pid == 0u32 {
+        return 0u32
+    }
+    let buf: [marrow.ItemEnchantment; 16] = [marrow.ItemEnchantment { hash: 0u64, level: 0u32 }; 16]
+    let n: u64 = marrow.WorldRead.player_item_enchantments(pid, slot, mut buf).to_u64()
+    let lim: u64 = if n > 16u64 { 16u64 } else { n }
+    let i: u64 = 0u64
+    while i < lim {
+        if buf[i].hash == ench_hash {
+            return buf[i].level
+        }
+        i += 1u64
+    }
+    0u32
+}
+
+priv fn hk_sync_pinv_from_host(mut st: FdLiveState, pid: u32, force: bool) needs { marrow.WorldRead } {
+    if pid == 0u32 {
+        return
+    }
+    let i: u64 = 0u64
+    while i < PLAYER_INV_SLOTS {
+        let host_s: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, i.to_u16()))
+        let g: PendingSlotWrite = st.pinv_guard[i]
+        if !force && st.server_tick < g.until_tick {
+            if host_s == g.expected {
+                st.pinv_guard[i] = hk_empty_guard()
+                st.pinv[i] = host_s
+            }
+        } else {
+            st.pinv_guard[i] = hk_empty_guard()
+            st.pinv[i] = host_s
+        }
+        i += 1u64
+    }
+}
+
+priv fn hk_flush_pinv_diff(mut st: FdLiveState, pid: u32, before: [FdStack; 36]) needs { marrow.WorldWrite } {
+    if pid == 0u32 {
+        return
+    }
+    let i: u64 = 0u64
+    while i < PLAYER_INV_SLOTS {
+        if st.pinv[i] != before[i] {
+            if marrow.WorldWrite.set_player_slot(pid, i.to_u16(), stack_to_handle(st.pinv[i])) {
+                st.pinv_guard[i] = PendingSlotWrite {
+                    expected: st.pinv[i]
+                    until_tick: st.server_tick + PENDING_SLOT_GUARD_TICKS
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+priv fn hk_sync_stove_blockstate(s: StoveState) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let fnm: str = facing_name(if s.facing >= 2u8 && s.facing <= 5u8 { s.facing } else { 2u8 })
+    let lit_s: str = if s.lit { "true" } else { "false" }
+    let _: bool = hk_set_state_by_name(s.pos.dim, s.pos.x, s.pos.y, s.pos.z, "farmersdelight:stove[facing=${fnm},lit=${lit_s}]")
+}
+
+priv fn hk_sync_cabinet_blockstate(cat: FdCatalog, c: Container27State, is_open: bool) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if c.kind != C27_CABINET {
+        return
+    }
+    if cat.cabinet_path.lookup(c.block_hash) is .Some(path) {
+        let fnm: str = facing_name(if c.facing >= 2u8 && c.facing <= 5u8 { c.facing } else { 2u8 })
+        let op_s: str = if is_open { "true" } else { "false" }
+        let _: bool = hk_set_state_by_name(c.pos.dim, c.pos.x, c.pos.y, c.pos.z, "farmersdelight:${path}[facing=${fnm},open=${op_s}]")
+    }
+}
+
+priv fn hk_sync_food_blockstate(cat: FdCatalog, fb: FoodBlockState) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let full: str = FdCatalog.item_id(cat, fb.block_hash)
+    let id: str = if !full.is_empty() {
+        full
+    } else if fb.block_hash == fd_hash("pumpkin_pie") {
+        "farmersdelight:pumpkin_pie".clone()
+    } else {
+        return
+    }
+    let fnm: str = facing_name(if fb.facing >= 2u8 && fb.facing <= 5u8 { fb.facing } else { 2u8 })
+    if fb.is_pie {
+        // Properties sorted alphabetically to match Mc264BlockFacts.formatStateName.
+        let _: bool = hk_set_state_by_name(fb.pos.dim, fb.pos.x, fb.pos.y, fb.pos.z, "${id}[bites=${fb.value},facing=${fnm}]")
+    } else {
+        let _: bool = hk_set_state_by_name(fb.pos.dim, fb.pos.x, fb.pos.y, fb.pos.z, "${id}[facing=${fnm},servings=${fb.value}]")
+    }
+}
+
+priv fn hk_register_pot_ports(pos: PosKey) needs { marrow.WorldWrite } {
+    // UP = insert ingredients; DOWN/sides = extract output (matches CookingPotBlockEntity).
+    let _: bool = marrow.WorldWrite.port_register(pos.dim, pos.x, pos.y, pos.z, 1u8, marrow.PORT_DOMAIN_ITEM, marrow.PORT_ACCESS_INSERT, 64i64)
+    let _: bool = marrow.WorldWrite.port_register(pos.dim, pos.x, pos.y, pos.z, 0u8, marrow.PORT_DOMAIN_ITEM, marrow.PORT_ACCESS_EXTRACT, 64i64)
+}
+
+priv fn hk_unregister_pot_ports(pos: PosKey) needs { marrow.WorldWrite } {
+    let _: bool = marrow.WorldWrite.port_unregister(pos.dim, pos.x, pos.y, pos.z, 1u8, marrow.PORT_DOMAIN_ITEM)
+    let _: bool = marrow.WorldWrite.port_unregister(pos.dim, pos.x, pos.y, pos.z, 0u8, marrow.PORT_DOMAIN_ITEM)
+}
+
+priv fn hk_register_c27_ports(pos: PosKey) needs { marrow.WorldWrite } {
+    let _: bool = marrow.WorldWrite.port_register(pos.dim, pos.x, pos.y, pos.z, 1u8, marrow.PORT_DOMAIN_ITEM, marrow.PORT_ACCESS_INSERT, 64i64)
+    let _: bool = marrow.WorldWrite.port_register(pos.dim, pos.x, pos.y, pos.z, 0u8, marrow.PORT_DOMAIN_ITEM, marrow.PORT_ACCESS_EXTRACT, 64i64)
+}
+
+priv fn hk_unregister_c27_ports(pos: PosKey) needs { marrow.WorldWrite } {
+    let _: bool = marrow.WorldWrite.port_unregister(pos.dim, pos.x, pos.y, pos.z, 1u8, marrow.PORT_DOMAIN_ITEM)
+    let _: bool = marrow.WorldWrite.port_unregister(pos.dim, pos.x, pos.y, pos.z, 0u8, marrow.PORT_DOMAIN_ITEM)
+}
+
+priv fn hk_register_all_ports(w: FdWorld) needs { marrow.WorldWrite } {
+    let i: u64 = 0u64
+    while i < w.pots.len() {
+        hk_register_pot_ports(w.pots[i].pos)
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.containers.len() {
+        hk_register_c27_ports(w.containers[i].pos)
+        i += 1u64
+    }
+}
+
+priv fn hk_unregister_all_ports(w: FdWorld) needs { marrow.WorldWrite } {
+    let i: u64 = 0u64
+    while i < w.pots.len() {
+        hk_unregister_pot_ports(w.pots[i].pos)
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.containers.len() {
+        hk_unregister_c27_ports(w.containers[i].pos)
+        i += 1u64
+    }
+}
+
+priv fn hk_close_active_screen_server(mut st: FdLiveState) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    if st.active_screen == SCREEN_NONE {
+        st.pending_srv_close = false
+        return
+    }
+    let pid: u32 = st.active_player
+    let pos: PosKey = st.active_pos
+    let sid: u16 = st.active_screen
+    let carried: FdStack = st.carried
+    st.carried = FdStack.empty()
+    if !FdStack.is_empty(carried) {
+        hk_sync_pinv_from_host(mut st, pid, false)
+        let before: [FdStack; 36] = st.pinv
+        let rem: i32 = insert_into_slots(mut st.pinv, st.cat, carried)
+        hk_flush_pinv_diff(mut st, pid, before)
+        if rem > 0i32 {
+            hk_drop_at(mut st, pos, FdStack.new(carried.item_hash, rem, carried.meta_id), 0.7)
+        }
+    }
+    if sid == SCREEN_CABINET {
+        if FdWorld.find_container(st.world, pos) is .Some(ci) {
+            if st.world.containers[ci].open_count > 0u16 {
+                st.world.containers[ci].open_count -= 1u16
+            }
+            if st.world.containers[ci].open_count == 0u16 {
+                hk_sync_cabinet_blockstate(st.cat, st.world.containers[ci], false)
+                hk_play_sound(fd_hash("block.cabinet.close"), pos, 0.5f32, 1.0f32)
+            }
+        }
+    }
+    hk_clear_ui_only(mut st)
+    let _: bool = marrow.WorldWrite.close_screen(marrow.LOCAL_PLAYER_ID)
+    marrow.Save.cfg_set(FD_CFG_TRANSIENT_SCREEN, "0")
+}
+
+priv fn hk_open_screen_server(mut st: FdLiveState, pid: u32, sid: u16, pos: PosKey) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    if st.active_screen != SCREEN_NONE {
+        hk_close_active_screen_server(mut st)
+    }
+    st.active_screen = sid
+    st.active_pos = pos
+    st.active_player = pid
+    st.screen_opened_tick = st.client_tick
+    st.saw_host_screen_open = false
+    st.pending_srv_close = false
+    st.carried = FdStack.empty()
+    RecipeBookUi.reset(mut st.rbook_ui)
+    hk_sync_pinv_from_host(mut st, pid, true)
+    let _: bool = marrow.WorldWrite.open_screen(pid, sid, pos.dim, pos.x, pos.y, pos.z)
+    marrow.Save.cfg_set(FD_CFG_TRANSIENT_SCREEN, "${sid}")
+}
+
+priv fn hk_player_alive_and_creative(pid: u32) -> (bool, bool) needs { marrow.WorldRead } {
+    match marrow.WorldRead.player_vitals(pid) {
+        .Some(v) => {
+            let alive: bool = (v.flags & marrow.PLAYER_FLAG_DEAD) == 0u32 && v.health > 0.0f32
+            let creative: bool = v.game_mode == marrow.GAME_MODE_CREATIVE
+            (alive, creative)
+        }
+        .None => (true, false),
+    }
+}
+
+priv fn hk_validate_gui_caller(st: FdLiveState, sender_id: u32, sid: u16, pos: PosKey) -> (bool, bool) needs { marrow.WorldRead } {
+    if st.active_screen == SCREEN_NONE || st.active_screen != sid || st.active_pos != pos {
+        return (false, false)
+    }
+    let pid: u32 = if sender_id != 0u32 { sender_id } else { st.active_player }
+    if pid == 0u32 || (st.active_player != 0u32 && pid != st.active_player) {
+        return (false, false)
+    }
+    let (alive, creative) = hk_player_alive_and_creative(pid)
+    let pdim: i32 = marrow.WorldRead.player_dim(pid)
+    let ppos: marrow.Vec3d = marrow.WorldRead.player_pos(pid)
+    if !is_player_within_reach(pdim, ppos, alive, pos) {
+        return (false, false)
+    }
+    (true, creative)
+}
+
+priv fn hk_handle_c2s(mut st: FdLiveState, sender_id: u32, pkt: FdC2s) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    if st.c2s_this_tick >= MAX_C2S_PER_TICK {
+        return
+    }
+    st.c2s_this_tick += 1u32
+    match pkt {
+        .CloseScreen { screen_id } => {
+            if st.active_screen == screen_id && (sender_id == 0u32 || sender_id == st.active_player) {
+                hk_close_active_screen_server(mut st)
+            }
+        }
+        .SlotClick { screen_id, pos, slot_idx, action, arg } => {
+            let (ok, is_creative) = hk_validate_gui_caller(st, sender_id, screen_id, pos)
+            if !ok {
+                return
+            }
+            let pid: u32 = st.active_player
+            hk_sync_pinv_from_host(mut st, pid, false)
+            let before: [FdStack; 36] = st.pinv
+            if screen_id == SCREEN_COOKING_POT {
+                let .Some(pi) = FdWorld.find_pot(st.world, pos) else {
+                    hk_close_active_screen_server(mut st)
+                    return
+                }
+                let pot: CookingPotState = st.world.pots[pi]
+                let carried: FdStack = st.carried
+                let out: ClickOutcome = apply_slot_click(
+                    mut pot.slots, mut st.pinv, mut carried, st.cat,
+                    true, pot.meal_container, slot_idx.to_u64(), action, arg, is_creative,
+                )
+                if out.changed {
+                    st.carried = carried
+                    if out.took_pot_output {
+                        let xp: i32 = pot_take_xp(mut pot, mut st.rng)
+                        if xp > 0i32 {
+                            let _: i32 = marrow.WorldWrite.player_add_xp(pid, xp)
+                        }
+                    }
+                    st.world.pots[pi] = pot
+                    hk_flush_pinv_diff(mut st, pid, before)
+                    if !FdStack.is_empty(out.dropped) {
+                        hk_drop_at(mut st, pos, out.dropped, 0.7)
+                    }
+                    st.dirty = true
+                    marrow.Save.mark_dirty()
+                }
+            } else {
+                let .Some(ci) = FdWorld.find_container(st.world, pos) else {
+                    hk_close_active_screen_server(mut st)
+                    return
+                }
+                let c: Container27State = st.world.containers[ci]
+                let carried: FdStack = st.carried
+                let out: ClickOutcome = apply_slot_click(
+                    mut c.slots, mut st.pinv, mut carried, st.cat,
+                    false, 0u64, slot_idx.to_u64(), action, arg, is_creative,
+                )
+                if out.changed {
+                    st.carried = carried
+                    st.world.containers[ci] = c
+                    hk_flush_pinv_diff(mut st, pid, before)
+                    if !FdStack.is_empty(out.dropped) {
+                        hk_drop_at(mut st, pos, out.dropped, 0.7)
+                    }
+                    st.dirty = true
+                    marrow.Save.mark_dirty()
+                }
+            }
+        }
+        .RecipeFill { pos, recipe_idx } => {
+            let (ok, _) = hk_validate_gui_caller(st, sender_id, SCREEN_COOKING_POT, pos)
+            if !ok {
+                return
+            }
+            let .Some(pi) = FdWorld.find_pot(st.world, pos) else {
+                return
+            }
+            let pid: u32 = st.active_player
+            hk_sync_pinv_from_host(mut st, pid, false)
+            let before: [FdStack; 36] = st.pinv
+            let pot: CookingPotState = st.world.pots[pi]
+            if fill_cooking_pot_recipe(mut pot, mut st.pinv, st.rb, st.cat, recipe_idx.to_u32()) {
+                st.world.pots[pi] = pot
+                hk_flush_pinv_diff(mut st, pid, before)
+                st.dirty = true
+                marrow.Save.mark_dirty()
+            }
+        }
+        .FlipSkillet => {
+            // Handheld skillet continuous-use & flip animation awaits FD-GAP-03 + FD-GAP-10.
+        }
+    }
+}
+
+priv fn hk_dispatch_client_c2s(mut st: FdLiveState, pkt: FdC2s) needs { marrow.Net } {
+    if st.has_local_server {
+        if st.pending_c2s.len() < 64u64 {
+            st.pending_c2s.push(pkt)
+        }
+    } else {
+        let buf: [u8; 28] = [0u8; 28]
+        let n: u64 = encode_c2s(pkt, mut buf)
+        if n > 0u64 {
+            let _: bool = marrow.Net.send_server(marrow.channel_hash(FD_CHAN_C2S), buf[0u64..n])
+        }
+    }
+}
+
+priv fn hk_save_world_now(mut st: FdLiveState) -> bool needs { marrow.Core, marrow.Save } {
+    if st.load_failed {
+        marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: skipping save because last world load failed")
+        return false
+    }
+    let blob: Vec<u8> = encode_world_save(st.world)
+    if marrow.Save.save_blob(FD_SAVE_KEY_WORLD, blob.view_of()) {
+        st.dirty = false
+        true
+    } else {
+        marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: save_blob failed (${blob.len()} B)")
+        false
+    }
+}
+
+priv fn hk_refresh_biomes(mut st: FdLiveState) needs { marrow.Data } {
+    let reg_h: u64 = content.id_hash_full("minecraft:worldgen/biome")
+    let empty: [u8; 0] = []
+    let need: i64 = marrow.Data.registry_ids(reg_h, mut empty)
+    if need <= 0i64 || need > 65536i64 {
+        return
+    }
+    let n: u64 = need.to_u64()
+    let buf: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        buf.push(0u8)
+        i += 1u64
+    }
+    let got: i64 = marrow.Data.registry_ids(reg_h, mut buf.items.slice_mut(0u64, n))
+    if got == need {
+        st.biome_buckets = parse_biome_buckets(buf.view_of())
+    }
+}
+
+priv fn hk_tick_basket_suction(mut st: FdLiveState, ci: u64) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let c: Container27State = st.world.containers[ci]
+    if c.kind != C27_BASKET {
+        return
+    }
+    let powered: bool = marrow.WorldRead.redstone_get(c.pos.dim, c.pos.x, c.pos.y, c.pos.z) > 0u8
+    c.enabled = !powered
+    if !c.enabled {
+        st.world.containers[ci] = c
+        return
+    }
+    if c.cooldown > 0u16 {
+        c.cooldown -= 1u16
+        st.world.containers[ci] = c
+        return
+    }
+    let (bmin, bmax) = basket_collection_box(c.pos.x, c.pos.y, c.pos.z, c.facing)
+    let eids: [ai.EntityId; 16] = [ai.ENTITY_NULL; 16]
+    let n: u64 = marrow.WorldRead.entity_query_box(c.pos.dim, bmin, bmax, mut eids).to_u64()
+    let lim: u64 = if n > 16u64 { 16u64 } else { n }
+    let item_ent_h: u64 = mc_hash("item")
+    let i: u64 = 0u64
+    while i < lim {
+        let eid: ai.EntityId = eids[i]
+        if marrow.WorldRead.entity_get(eid) is .Some(info) {
+            if info.type_hash == item_ent_h && (info.flags & marrow.ENTITY_FLAG_DEAD) == 0u32 {
+                let sh: marrow.StackHandle = marrow.WorldRead.entity_item(eid, 0u8)
+                let stack: FdStack = stack_from_handle(sh)
+                if !FdStack.is_empty(stack) {
+                    let fit: i32 = count_fit_in_slots(c.slots, st.cat, stack)
+                    // Only take when the full stack fits (or re-drop remainder after despawn succeeds).
+                    if fit > 0i32 && marrow.WorldWrite.entity_despawn(eid) {
+                        let rem: i32 = insert_into_slots(mut c.slots, st.cat, stack)
+                        if rem > 0i32 {
+                            hk_drop_at(mut st, c.pos, FdStack.new(stack.item_hash, rem, stack.meta_id), 0.5)
+                        }
+                        c.cooldown = 8u16
+                        st.dirty = true
+                        marrow.Save.mark_dirty()
+                        break
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    st.world.containers[ci] = c
+}
+
+priv fn hk_poll_close_keys(mut st: FdLiveState) needs { marrow.Input, marrow.Ui, marrow.Net } {
+    let esc_down: bool = marrow.Input.key_down(marrow.KEY_ESCAPE)
+    let esc_edge: bool = marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) || (esc_down && !st.prev_esc_down)
+    st.prev_esc_down = esc_down
+
+    let e_down: bool = marrow.Input.key_down(marrow.KEY_E)
+    let e_edge: bool = marrow.Input.key_just_pressed(marrow.KEY_E) || (e_down && !st.prev_e_down)
+    st.prev_e_down = e_down
+
+    if st.active_screen == SCREEN_NONE || st.pending_srv_close {
+        return
+    }
+    if esc_edge {
+        if st.rbook_ui.search_focused {
+            // Two-step Escape: first Escape blurs the focused search box.
+            st.rbook_ui.search_focused = false
+            marrow.Ui.set_focus(0u64)
+        } else {
+            let sid: u16 = st.active_screen
+            st.pending_srv_close = true
+            let _: bool = marrow.Ui.close_local_screen()
+            hk_dispatch_client_c2s(mut st, .CloseScreen { screen_id: sid })
+        }
+        return
+    }
+    if e_edge && !st.rbook_ui.search_focused {
+        let sid: u16 = st.active_screen
+        st.pending_srv_close = true
+        let _: bool = marrow.Ui.close_local_screen()
+        hk_dispatch_client_c2s(mut st, .CloseScreen { screen_id: sid })
+    }
+}
+
+priv fn hk_remove_at_pos(mut st: FdLiveState, pos: PosKey, is_creative: bool, drop_contents: bool, held_hash: u64) -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    if st.active_screen != SCREEN_NONE && st.active_pos == pos {
+        hk_close_active_screen_server(mut st)
+    }
+    let changed: bool = false
+    if FdWorld.find_stove(st.world, pos) is .Some(si) {
+        if swap_remove_copy<StoveState>(mut st.world.stoves, si) is .Some(s) {
+            if drop_contents {
+                let k: u64 = 0u64
+                while k < STOVE_SLOTS {
+                    hk_drop_at(mut st, pos, s.slots[k], 0.7)
+                    k += 1u64
+                }
+            }
+            changed = true
+        }
+    }
+    if FdWorld.find_pot(st.world, pos) is .Some(pi) {
+        if swap_remove_copy<CookingPotState>(mut st.world.pots, pi) is .Some(p) {
+            hk_unregister_pot_ports(pos)
+            if drop_contents {
+                let k: u64 = 0u64
+                while k < POT_TOTAL_SLOTS {
+                    if k != POT_SLOT_MEAL {
+                        hk_drop_at(mut st, pos, p.slots[k], 0.5)
+                    }
+                    k += 1u64
+                }
+                let meal: FdStack = p.slots[POT_SLOT_MEAL]
+                if !FdStack.is_empty(meal) && !is_creative {
+                    // Preserve stored meal inside the dropped Cooking Pot via MCP1 (no free-bowl dupe).
+                    let saved_in_pot: bool = false
+                    if encode_pot_meal_mcp1(meal, p.meal_container) is .Some((mid, payload)) {
+                        if marrow.WorldWrite.component_intern(mid, payload.view_of()) {
+                            FdWorld.put_pot_meal(mut st.world, PotMealEntry { meta_id: mid, meal, container_hash: p.meal_container })
+                            marrow.Core.suppress_vanilla_drops()
+                            hk_drop_at(mut st, pos, FdStack.new(fd_hash("cooking_pot"), 1i32, mid), 0.5)
+                            saved_in_pot = true
+                        }
+                    }
+                    if !saved_in_pot && p.meal_container == 0u64 {
+                        hk_drop_at(mut st, pos, meal, 0.5)
+                    }
+                }
+            }
+            changed = true
+        }
+    }
+    if FdWorld.find_skillet(st.world, pos) is .Some(ski) {
+        if swap_remove_copy<SkilletState>(mut st.world.skillets, ski) is .Some(sk) {
+            if drop_contents {
+                hk_drop_at(mut st, pos, sk.stored, 0.3)
+                if !is_creative && sk.skillet_meta_id != 0u32 {
+                    // Preserve enchanted/damaged/renamed skillet components atomically.
+                    marrow.Core.suppress_vanilla_drops()
+                    hk_drop_at(mut st, pos, FdStack.new(fd_hash("skillet"), 1i32, sk.skillet_meta_id), 0.3)
+                }
+            }
+            changed = true
+        }
+    }
+    if FdWorld.find_board(st.world, pos) is .Some(bi) {
+        if swap_remove_copy<CuttingBoardState>(mut st.world.boards, bi) is .Some(cb) {
+            if drop_contents {
+                hk_drop_at(mut st, pos, cb.stored, 0.25)
+            }
+            changed = true
+        }
+    }
+    if FdWorld.find_container(st.world, pos) is .Some(ci) {
+        if swap_remove_copy<Container27State>(mut st.world.containers, ci) is .Some(c) {
+            hk_unregister_c27_ports(pos)
+            if drop_contents {
+                let k: u64 = 0u64
+                while k < C27_SLOTS {
+                    hk_drop_at(mut st, pos, c.slots[k], 0.5)
+                    k += 1u64
+                }
+            }
+            changed = true
+        }
+    }
+    if FdWorld.find_food_block(st.world, pos) is .Some(fi) {
+        if swap_remove_copy<FoodBlockState>(mut st.world.food_blocks, fi) is .Some(fb) {
+            if drop_contents && !is_creative {
+                if fb.is_pie && FdCatalog.is_knife(st.cat, held_hash) {
+                    // Upstream PastrySlicingModifier: breaking a pie with a knife drops remaining slices.
+                    if st.cat.pie_slice.lookup(fb.block_hash) is .Some(slice_h) {
+                        let rem: i32 = if fb.value < 4u8 { (4u8 - fb.value).to_i32() } else { 0i32 }
+                        if rem > 0i32 {
+                            marrow.Core.suppress_vanilla_drops()
+                            hk_drop_at(mut st, pos, FdStack.new(slice_h, rem, 0u32), 0.25)
+                        }
+                    }
+                } else if !fb.is_pie {
+                    if st.cat.feast_spec.lookup(fb.block_hash) is .Some(spec) {
+                        if fb.value < spec.max_servings {
+                            // Partially eaten feast must not dupe into a full feast block!
+                            marrow.Core.suppress_vanilla_drops()
+                            if spec.leftover_hash != 0u64 {
+                                hk_drop_at(mut st, pos, FdStack.new(spec.leftover_hash, 1i32, 0u32), 0.25)
+                            }
+                        }
+                    }
+                }
+            }
+            changed = true
+        }
+    }
+    if FdWorld.find_soil_crop(st.world, pos) is .Some(sci) {
+        let _: Option<SoilCropState> = swap_remove_copy<SoilCropState>(mut st.world.soil_crops, sci)
+        changed = true
+    }
+    changed
+}
+
+// ---------------------------------------------------------------------------
+// Public SDK v3 hook entrypoints (matching `marrow.blood`)
+// ---------------------------------------------------------------------------
+
+/// One-time mod initialization (`HOOK_INIT`).
+pub fn on_init() needs { marrow.Core, marrow.Save, marrow.Data } {
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    if !sl[0u64].initialized {
+        let seed: u64 = marrow.Core.rng_seed()
+        if seed != 0u64 {
+            sl[0u64].rng = prim.SplitMix64.new(seed ^ 0x4644_3230_3236u64)
+        }
+        sl[0u64].cfg = load_fd_config()
+        sl[0u64].initialized = true
+        marrow.Core.log(
+            marrow.LogLevel.Info,
+            "farmersdelight: init ready (blocks=${FD_BLOCK_COUNT}, items=${FD_ITEM_COUNT}, cooking=${sl[0u64].rb.cooking.len()}, cutting=${sl[0u64].rb.cutting.len()})",
+        )
+    }
+}
+
+/// Clean shutdown (`HOOK_SHUTDOWN`): refunds carried cursor, saves dirty state, unregisters ports.
+pub fn on_shutdown() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    if marrow.state_try_claim<FdStateAnchor>() is .Ready { lease } {
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        if sl[0u64].active_screen != SCREEN_NONE {
+            hk_close_active_screen_server(mut sl[0u64])
+        }
+        hk_flush_pending_drops(mut sl[0u64])
+        if sl[0u64].dirty {
+            let _: bool = hk_save_world_now(mut sl[0u64])
+        }
+        hk_unregister_all_ports(sl[0u64].world)
+        hk_clear_ui_only(mut sl[0u64])
+        hk_release(move lease)
+    }
+    marrow.state_drop<FdStateAnchor>()
+}
+
+/// Reloads configuration options (`HOOK_CONFIG_RELOAD`).
+pub fn on_config_reload() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    sl[0u64].cfg = load_fd_config()
+}
+
+/// Fixed-rate server tick (`HOOK_SERVER_TICK`).
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    sl[0u64].has_local_server = true
+    sl[0u64].server_tick += 1u64
+    sl[0u64].c2s_this_tick = 0u32
+    let tick: u64 = sl[0u64].server_tick
+
+    // 1. Drain queued local C2S actions through the exact server validator.
+    if !sl[0u64].pending_c2s.is_empty() {
+        let q: Vec<FdC2s> = std.mem.replace<Vec<FdC2s>>(mut sl[0u64].pending_c2s, Vec.new<FdC2s>())
+        let qi: u64 = 0u64
+        while qi < q.len() {
+            let pid: u32 = sl[0u64].active_player
+            hk_handle_c2s(mut sl[0u64], pid, q[qi])
+            qi += 1u64
+        }
+    }
+    if sl[0u64].pending_srv_close {
+        hk_close_active_screen_server(mut sl[0u64])
+    }
+    hk_flush_pending_drops(mut sl[0u64])
+
+    // 2. Validate open screen reach / alive state and refresh player inventory mirror.
+    if sl[0u64].active_screen != SCREEN_NONE {
+        let (ok, _) = hk_validate_gui_caller(sl[0u64], sl[0u64].active_player, sl[0u64].active_screen, sl[0u64].active_pos)
+        if !ok {
+            hk_close_active_screen_server(mut sl[0u64])
+        } else {
+            let pid: u32 = sl[0u64].active_player
+            hk_sync_pinv_from_host(mut sl[0u64], pid, false)
+        }
+    }
+
+    // 3. Tick Stoves (6-slot campfire cooking + ambient crackle sound).
+    let i: u64 = 0u64
+    while i < sl[0u64].world.stoves.len() {
+        let s: StoveState = sl[0u64].world.stoves[i]
+        if marrow.WorldRead.is_loaded(s.pos.dim, s.pos.x >> 4i32, s.pos.z >> 4i32) {
+            let above_id: u32 = marrow.WorldRead.get_block(s.pos.dim, s.pos.x, s.pos.y + 1i32, s.pos.z)
+            let blocked: bool = above_id != 0u32
+            let drops: [FdStack; 6] = [FdStack.empty(); 6]
+            let (chg, dc) = tick_stove(mut s, sl[0u64].rb, blocked, mut drops)
+            if chg {
+                sl[0u64].world.stoves[i] = s
+                if dc > 0u64 {
+                    let k: u64 = 0u64
+                    while k < dc {
+                        hk_drop_at(mut sl[0u64], s.pos, drops[k], 1.1)
+                        k += 1u64
+                    }
+                    sl[0u64].dirty = true
+                    marrow.Save.mark_dirty()
+                }
+            }
+            if s.lit && (tick + i * 7u64) % 80u64 == 0u64 {
+                hk_play_sound(fd_hash("block.stove.crackle"), s.pos, 0.5f32, 1.0f32)
+            }
+        }
+        i += 1u64
+    }
+
+    // 4. Tick Cooking Pots (heat check, cooking, serving, boiling sound, PortBus publish).
+    i = 0u64
+    while i < sl[0u64].world.pots.len() {
+        let p: CookingPotState = sl[0u64].world.pots[i]
+        if marrow.WorldRead.is_loaded(p.pos.dim, p.pos.x >> 4i32, p.pos.z >> 4i32) {
+            if (tick + i) % 10u64 == 0u64 || p.cook_time == 0u32 {
+                p.heated = hk_is_heated(p.pos.dim, p.pos.x, p.pos.y, p.pos.z, sl[0u64].world)
+            }
+            let rems: [FdStack; 6] = [FdStack.empty(); 6]
+            let (chg, rc) = tick_cooking_pot(mut p, sl[0u64].rb, sl[0u64].cat, mut rems)
+            sl[0u64].world.pots[i] = p
+            if chg {
+                let k: u64 = 0u64
+                while k < rc {
+                    hk_drop_at(mut sl[0u64], p.pos, rems[k], 0.75)
+                    k += 1u64
+                }
+                let out_s: FdStack = p.slots[POT_SLOT_OUTPUT]
+                let _: bool = marrow.WorldWrite.port_sync_state(
+                    p.pos.dim, p.pos.x, p.pos.y, p.pos.z, 0u8, marrow.PORT_DOMAIN_ITEM,
+                    out_s.item_hash, out_s.meta_id, out_s.count.to_i64(),
+                )
+                sl[0u64].dirty = true
+                marrow.Save.mark_dirty()
+            }
+            if p.heated && (tick + i * 13u64) % 90u64 == 0u64 {
+                let has_meal: bool = !FdStack.is_empty(p.slots[POT_SLOT_MEAL])
+                let snd: u64 = if has_meal { fd_hash("block.cooking_pot.boil_soup") } else { fd_hash("block.cooking_pot.boil") }
+                hk_play_sound(snd, p.pos, 0.5f32, 1.0f32)
+            }
+        }
+        i += 1u64
+    }
+
+    // 5. Tick Skillets (heat check, stack cooking, sizzle sound).
+    i = 0u64
+    while i < sl[0u64].world.skillets.len() {
+        let sk: SkilletState = sl[0u64].world.skillets[i]
+        if marrow.WorldRead.is_loaded(sk.pos.dim, sk.pos.x >> 4i32, sk.pos.z >> 4i32) {
+            if (tick + i) % 10u64 == 0u64 || sk.cook_time == 0u32 {
+                sk.heated = hk_is_heated(sk.pos.dim, sk.pos.x, sk.pos.y, sk.pos.z, sl[0u64].world)
+                let sn: str = hk_block_state_name_at(sk.pos.dim, sk.pos.x, sk.pos.y, sk.pos.z)
+                sk.waterlogged = sn.contains("waterlogged=true")
+            }
+            let (chg, out_s) = tick_skillet(mut sk, sl[0u64].rb)
+            sl[0u64].world.skillets[i] = sk
+            if chg && !FdStack.is_empty(out_s) {
+                hk_drop_at(mut sl[0u64], sk.pos, out_s, 0.4)
+                sl[0u64].dirty = true
+                marrow.Save.mark_dirty()
+            }
+            if sk.heated && !FdStack.is_empty(sk.stored) && (tick + i * 11u64) % 80u64 == 0u64 {
+                hk_play_sound(fd_hash("block.skillet.sizzle"), sk.pos, 0.4f32, 1.0f32)
+            }
+        }
+        i += 1u64
+    }
+
+    // 6. Tick Baskets (directional ItemEntity suction).
+    i = 0u64
+    while i < sl[0u64].world.containers.len() {
+        if sl[0u64].world.containers[i].kind == C27_BASKET {
+            let bp: PosKey = sl[0u64].world.containers[i].pos
+            if marrow.WorldRead.is_loaded(bp.dim, bp.x >> 4i32, bp.z >> 4i32) {
+                hk_tick_basket_suction(mut sl[0u64], i)
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// Fixed-rate client tick (`HOOK_CLIENT_TICK`).
+pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Ui, marrow.Net } {
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    sl[0u64].client_tick += 1u64
+    hk_poll_close_keys(mut sl[0u64])
+    if sl[0u64].active_screen != SCREEN_NONE && !sl[0u64].pending_srv_close {
+        let host_open: bool = marrow.Ui.gui_screen_open()
+        if host_open {
+            sl[0u64].saw_host_screen_open = true
+        } else if sl[0u64].saw_host_screen_open {
+            // Host closed or replaced MarrowScreen externally; close cleanly and refund cursor.
+            let sid: u16 = sl[0u64].active_screen
+            sl[0u64].pending_srv_close = true
+            hk_dispatch_client_c2s(mut sl[0u64], .CloseScreen { screen_id: sid })
+        }
+    }
+}
+
+/// Input event drain hook (`HOOK_INPUT`).
+pub fn on_input() needs { marrow.Core, marrow.Input, marrow.Ui, marrow.Net } {
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    hk_poll_close_keys(mut sl[0u64])
+}
+
+/// 2D HUD and container screen render hook (`HOOK_HUD_2D`).
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Input, marrow.WorldRead, marrow.Net, marrow.Save } {
+    if hk_hud_hidden() {
+        return
+    }
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+
+    if sl[0u64].active_screen != SCREEN_NONE && !sl[0u64].pending_srv_close {
+        let (mx, my) = marrow.Input.mouse_pos()
+        let sid: u16 = sl[0u64].active_screen
+        let pos: PosKey = sl[0u64].active_pos
+        let act: GuiFrameAction = GuiFrameAction.none()
+        if sid == SCREEN_COOKING_POT {
+            if FdWorld.find_pot(sl[0u64].world, pos) is .Some(pi) {
+                let pot: CookingPotState = sl[0u64].world.pots[pi]
+                let pinv: [FdStack; 36] = sl[0u64].pinv
+                let carried: FdStack = sl[0u64].carried
+                let rui: RecipeBookUi = std.mem.replace<RecipeBookUi>(mut sl[0u64].rbook_ui, RecipeBookUi.new())
+                act = render_cooking_pot_screen(pot, pinv, carried, sl[0u64].rb, sl[0u64].cat, sl[0u64].cfg, mut rui, mx, my)
+                sl[0u64].rbook_ui = move rui
+            }
+        } else if sid == SCREEN_CABINET || sid == SCREEN_BASKET {
+            if FdWorld.find_container(sl[0u64].world, pos) is .Some(ci) {
+                let c: Container27State = sl[0u64].world.containers[ci]
+                let pinv: [FdStack; 36] = sl[0u64].pinv
+                let carried: FdStack = sl[0u64].carried
+                act = render_container27_screen(c, pinv, carried, sl[0u64].cat, sl[0u64].cfg, mx, my)
+            }
+        }
+        if act.slot_idx >= 0i32 && act.slot_act != ACT_NONE {
+            hk_dispatch_client_c2s(mut sl[0u64], .SlotClick {
+                screen_id: sid
+                pos
+                slot_idx: act.slot_idx.to_u16()
+                action: act.slot_act
+                arg: act.slot_arg
+            })
+        }
+        if act.fill_recipe_idx >= 0i32 {
+            hk_dispatch_client_c2s(mut sl[0u64], .RecipeFill {
+                pos
+                recipe_idx: act.fill_recipe_idx.to_u16()
+            })
+        }
+        if act.open_jei_cooking {
+            marrow.Save.cfg_set(FD_CFG_JEI_OPEN_CATEGORY, "farmersdelight:cooking")
+        }
+        return
+    }
+
+    // In-game HUD overlays (never shown when any screen such as PauseScreen or ChatScreen is open).
+    if marrow.Ui.gui_screen_open() {
+        return
+    }
+    if !sl[0u64].cfg.enable_nourishment_hunger_overlay && !sl[0u64].cfg.enable_comfort_health_overlay {
+        return
+    }
+    let pid: u32 = hk_resolve_player(0u32)
+    if pid == 0u32 {
+        return
+    }
+    let effs: [marrow.ActiveEffect; 16] = [marrow.ActiveEffect { effect_hash: 0u64, amplifier: 0u32, duration_ticks: 0i32 }; 16]
+    let en: u64 = marrow.WorldRead.player_effects(pid, mut effs).to_u64()
+    if en == 0u64 {
+        return
+    }
+    let lim: u64 = if en > 16u64 { 16u64 } else { en }
+    let nh: u64 = fd_hash("nourishment")
+    let ch: u64 = fd_hash("comfort")
+    let has_n: bool = false
+    let has_c: bool = false
+    let i: u64 = 0u64
+    while i < lim {
+        if effs[i].effect_hash == nh { has_n = true }
+        if effs[i].effect_hash == ch { has_c = true }
+        i += 1u64
+    }
+    if has_n || has_c {
+        if marrow.WorldRead.player_vitals(pid) is .Some(v) {
+            render_effect_hud_overlays(v, has_n, has_c, sl[0u64].cfg)
+        }
+    }
+}
+
+/// Block placement hook (`HOOK_BLOCK_PLACE`).
+pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    if ev.hook_id == 0u16 || ev.block_hash == 0u64 {
+        return
+    }
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    let pos: PosKey = pos_key(ev.dim, ev.x, ev.y, ev.z)
+    let bh: u64 = ev.block_hash
+    let sn: str = hk_block_state_name_at(ev.dim, ev.x, ev.y, ev.z)
+    let facing: u8 = facing_from_state_name(sn, if ev.face < 6u8 { ev.face } else { 2u8 })
+
+    if bh == fd_hash("stove") {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        let s: StoveState = StoveState.new(pos, facing, true)
+        sl[0u64].world.stoves.push(s)
+        hk_sync_stove_blockstate(s)
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if bh == fd_hash("cooking_pot") {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        let p: CookingPotState = CookingPotState.new(pos, facing)
+        if ev.meta_id != 0u32 {
+            if FdWorld.find_pot_meal(sl[0u64].world, ev.meta_id) is .Some(pm) {
+                p.slots[POT_SLOT_MEAL] = pm.meal
+                p.meal_container = pm.container_hash
+            }
+        }
+        p.heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
+        let below: str = hk_block_state_name_at(pos.dim, pos.x, pos.y - 1i32, pos.z)
+        if is_tray_heat_source_state_name(below) {
+            p.support = SUPPORT_TRAY
+        }
+        sl[0u64].world.pots.push(p)
+        hk_register_pot_ports(pos)
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if bh == fd_hash("skillet") {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        let pid: u32 = hk_resolve_player(ev.player_id)
+        let slot: u16 = hk_held_slot(pid, ev)
+        let fa: u32 = hk_player_enchant_level(pid, slot, mc_hash("fire_aspect"))
+        let fa8: u8 = if fa > 255u32 { 255u8 } else { fa.to_u8() }
+        let sk: SkilletState = SkilletState.new(pos, facing, ev.meta_id, fa8)
+        sk.heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
+        sl[0u64].world.skillets.push(sk)
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if bh == fd_hash("cutting_board") {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        sl[0u64].world.boards.push(CuttingBoardState.new(pos, facing))
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if FdCatalog.is_cabinet(sl[0u64].cat, bh) {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        sl[0u64].world.containers.push(Container27State.new(pos, C27_CABINET, facing, bh))
+        hk_register_c27_ports(pos)
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if is_basket_hash(bh) {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        sl[0u64].world.containers.push(Container27State.new(pos, C27_BASKET, facing, bh))
+        hk_register_c27_ports(pos)
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if sl[0u64].cat.pie_slice.contains(bh) {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        sl[0u64].world.food_blocks.push(FoodBlockState { pos, block_hash: bh, facing, is_pie: true, value: 0u8 })
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if sl[0u64].cat.feast_spec.lookup(bh) is .Some(spec) {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        sl[0u64].world.food_blocks.push(FoodBlockState { pos, block_hash: bh, facing, is_pie: false, value: spec.max_servings })
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if bh == fd_hash("organic_compost") {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        sl[0u64].world.soil_crops.push(SoilCropState { pos, block_hash: bh, kind: SC_COMPOST, stage: 0u8 })
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if bh == fd_hash("rich_soil") {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        sl[0u64].world.soil_crops.push(SoilCropState { pos, block_hash: bh, kind: SC_RICH_SOIL, stage: 0u8 })
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    } else if bh == fd_hash("rich_soil_farmland") {
+        let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
+        sl[0u64].world.soil_crops.push(SoilCropState { pos, block_hash: bh, kind: SC_RICH_FARMLAND, stage: 0u8 })
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    }
+}
+
+/// Block break hook (`HOOK_BLOCK_BREAK`).
+pub fn on_block_break() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data, marrow.Save } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    if ev.hook_id == 0u16 {
+        return
+    }
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    let pos: PosKey = pos_key(ev.dim, ev.x, ev.y, ev.z)
+    let is_creative: bool = (ev.flags & FD_EV_CREATIVE) != 0u32
+    let committed: bool = (ev.flags & FD_EV_COMMITTED) != 0u32
+    // Guard against duplicate break callback on player-broken blocks vs /setblock removal.
+    if hk_remove_at_pos(mut sl[0u64], pos, is_creative, true, ev.item_hash) {
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+    }
+    if !committed && !is_creative && ev.block_hash == fd_hash("sandy_shrub") && FdCatalog.is_knife(sl[0u64].cat, ev.item_hash) {
+        // Upstream straw_from_sandy_shrub (30% chance with knife).
+        if sl[0u64].rng.next_f32() < 0.3f32 {
+            hk_drop_at(mut sl[0u64], pos, FdStack.new(fd_hash("straw"), 1i32, 0u32), 0.3)
+        }
+    }
+    if ev.block_hash == fd_hash("tomatoes_on_rope") && sl[0u64].cfg.enable_tomato_rope_permanence && !is_creative && !committed {
+        let _: bool = hk_set_mod_block(pos.dim, pos.x, pos.y, pos.z, "rope")
+    }
+}
+
+/// Block interaction hook (`HOOK_BLOCK_INTERACT`).
+pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data, marrow.Save } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    if ev.hook_id == 0u16 || ev.block_hash == 0u64 {
+        return
+    }
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    let pos: PosKey = pos_key(ev.dim, ev.x, ev.y, ev.z)
+    let bh: u64 = ev.block_hash
+    let pid: u32 = hk_resolve_player(ev.player_id)
+    let sneaking: bool = (ev.flags & FD_EV_SNEAKING) != 0u32
+    let is_creative: bool = (ev.flags & FD_EV_CREATIVE) != 0u32
+    let hslot: u16 = hk_held_slot(pid, ev)
+    let held_h: u64 = ev.item_hash
+    let held_stack: FdStack = if held_h != 0u64 && pid != 0u32 {
+        let hs: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, hslot))
+        if hs.item_hash == held_h { hs } else { FdStack.new(held_h, 1i32, ev.meta_id) }
+    } else {
+        FdStack.empty()
+    }
+    let sn: str = hk_block_state_name_at(pos.dim, pos.x, pos.y, pos.z)
+    let facing: u8 = facing_from_state_name(sn, 2u8)
+
+    // 1. Stove: extinguish (shovel / water bucket), ignite (flint & steel / fire charge), or add food.
+    if bh == fd_hash("stove") {
+        let si: u64 = match FdWorld.find_stove(sl[0u64].world, pos) {
+            .Some(idx) => idx,
+            .None => {
+                let s0: StoveState = StoveState.new(pos, facing, sn.contains("lit=true"))
+                sl[0u64].world.stoves.push(s0)
+                sl[0u64].world.stoves.len() - 1u64
+            }
+        }
+        let s: StoveState = sl[0u64].world.stoves[si]
+        if s.lit {
+            let tk: u8 = FdCatalog.tool_of(sl[0u64].cat, held_h)
+            if tk == TOOL_SHOVEL || held_h == mc_hash("water_bucket") {
+                s.lit = false
+                sl[0u64].world.stoves[si] = s
+                hk_sync_stove_blockstate(s)
+                hk_play_sound(mc_hash("block.fire.extinguish"), pos, 1.0f32, 1.0f32)
+                if held_h == mc_hash("water_bucket") && !is_creative {
+                    let _: bool = marrow.WorldWrite.set_player_slot(pid, hslot, stack_to_handle(FdStack.new(mc_hash("bucket"), 1i32, 0u32)))
+                }
+                sl[0u64].dirty = true
+                marrow.Save.mark_dirty()
+                marrow.Core.cancel_event()
+                return
+            }
+        } else {
+            if held_h == mc_hash("flint_and_steel") || held_h == mc_hash("fire_charge") {
+                if held_h == mc_hash("fire_charge") {
+                    if !hk_consume_held(pid, hslot, held_h, 1i32, is_creative) { return }
+                    hk_play_sound(mc_hash("item.firecharge.use"), pos, 1.0f32, 1.0f32)
+                } else {
+                    hk_play_sound(mc_hash("item.flintandsteel.use"), pos, 1.0f32, 1.0f32)
+                }
+                s.lit = true
+                sl[0u64].world.stoves[si] = s
+                hk_sync_stove_blockstate(s)
+                sl[0u64].dirty = true
+                marrow.Save.mark_dirty()
+                marrow.Core.cancel_event()
+                return
+            }
+        }
+        if !FdStack.is_empty(held_stack) && marrow.WorldRead.get_block(pos.dim, pos.x, pos.y + 1i32, pos.z) == 0u32 {
+            if stove_add_item(mut s, sl[0u64].rb, held_stack) {
+                if hk_consume_held(pid, hslot, held_h, 1i32, is_creative) {
+                    sl[0u64].world.stoves[si] = s
+                    hk_play_sound(mc_hash("entity.item_frame.add_item"), pos, 0.8f32, 1.0f32)
+                    sl[0u64].dirty = true
+                    marrow.Save.mark_dirty()
+                    marrow.Core.cancel_event()
+                }
+            }
+        }
+        return
+    }
+
+    // 2. Cooking Pot: direct serve with matching container, sneak-empty toggles support, else open GUI.
+    if bh == fd_hash("cooking_pot") {
+        let pi: u64 = match FdWorld.find_pot(sl[0u64].world, pos) {
+            .Some(idx) => idx,
+            .None => {
+                let p0: CookingPotState = CookingPotState.new(pos, facing)
+                p0.heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
+                sl[0u64].world.pots.push(p0)
+                hk_register_pot_ports(pos)
+                sl[0u64].world.pots.len() - 1u64
+            }
+        }
+        if sneaking && held_h == 0u64 {
+            let p: CookingPotState = sl[0u64].world.pots[pi]
+            p.support = if p.support == SUPPORT_HANDLE { SUPPORT_TRAY } else { SUPPORT_HANDLE }
+            sl[0u64].world.pots[pi] = p
+            hk_play_sound(mc_hash("block.lantern.place"), pos, 0.7f32, 1.0f32)
+            sl[0u64].dirty = true
+            marrow.Save.mark_dirty()
+            marrow.Core.cancel_event()
+            return
+        }
+        if sneaking {
+            return
+        }
+        if held_h != 0u64 {
+            let p: CookingPotState = sl[0u64].world.pots[pi]
+            if pot_use_held_container(mut p, sl[0u64].cat, held_h) is .Some(served) {
+                if hk_consume_held(pid, hslot, held_h, 1i32, is_creative) {
+                    sl[0u64].world.pots[pi] = p
+                    hk_give_or_drop(mut sl[0u64], pid, pos, served)
+                    hk_play_sound(mc_hash("item.armor.equip_generic"), pos, 1.0f32, 1.0f32)
+                    sl[0u64].dirty = true
+                    marrow.Save.mark_dirty()
+                    marrow.Core.cancel_event()
+                    return
+                }
+            }
+        }
+        sl[0u64].world.pots[pi].heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
+        hk_open_screen_server(mut sl[0u64], pid, SCREEN_COOKING_POT, pos)
+        marrow.Core.cancel_event()
+        return
+    }
+
+    // 3. Skillet: add cookable stack, or empty-hand remove stored stack.
+    if bh == fd_hash("skillet") {
+        let ski: u64 = match FdWorld.find_skillet(sl[0u64].world, pos) {
+            .Some(idx) => idx,
+            .None => {
+                let sk0: SkilletState = SkilletState.new(pos, facing, 0u32, 0u8)
+                sk0.heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
+                sl[0u64].world.skillets.push(sk0)
+                sl[0u64].world.skillets.len() - 1u64
+            }
+        }
+        let sk: SkilletState = sl[0u64].world.skillets[ski]
+        if !FdStack.is_empty(held_stack) {
+            let was_empty: bool = FdStack.is_empty(sk.stored)
+            let taken: i32 = skillet_add_stack(mut sk, sl[0u64].rb, sl[0u64].cat, held_stack)
+            if taken > 0i32 && hk_consume_held(pid, hslot, held_h, taken, is_creative) {
+                sk.heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
+                sl[0u64].world.skillets[ski] = sk
+                let snd: u64 = if sk.heated && was_empty { fd_hash("block.skillet.add_food") } else { mc_hash("block.lantern.place") }
+                hk_play_sound(snd, pos, 0.8f32, 1.0f32)
+                sl[0u64].dirty = true
+                marrow.Save.mark_dirty()
+                marrow.Core.cancel_event()
+            }
+        } else if !FdStack.is_empty(sk.stored) {
+            let out: FdStack = sk.stored
+            sk.stored = FdStack.empty()
+            sk.cook_time = 0u32
+            sk.cook_time_total = 0u32
+            sl[0u64].world.skillets[ski] = sk
+            hk_give_or_drop(mut sl[0u64], pid, pos, out)
+            hk_play_sound(mc_hash("block.wood.hit"), pos, 0.7f32, 1.0f32)
+            sl[0u64].dirty = true
+            marrow.Save.mark_dirty()
+            marrow.Core.cancel_event()
+        }
+        return
+    }
+
+    // 4. Cutting Board: place item (or carve tool when sneaking), process with tool, or remove with empty hand.
+    if bh == fd_hash("cutting_board") {
+        let bi: u64 = match FdWorld.find_board(sl[0u64].world, pos) {
+            .Some(idx) => idx,
+            .None => {
+                sl[0u64].world.boards.push(CuttingBoardState.new(pos, facing))
+                sl[0u64].world.boards.len() - 1u64
+            }
+        }
+        let cb: CuttingBoardState = sl[0u64].world.boards[bi]
+        if FdStack.is_empty(cb.stored) {
+            if !FdStack.is_empty(held_stack) {
+                let tk: u8 = FdCatalog.tool_of(sl[0u64].cat, held_h)
+                let carve: bool = sneaking && tk != TOOL_NONE
+                let take: i32 = 1i32
+                if hk_consume_held(pid, hslot, held_h, take, is_creative) {
+                    cb.stored = FdStack.new(held_stack.item_hash, take, held_stack.meta_id)
+                    cb.is_carved = carve
+                    sl[0u64].world.boards[bi] = cb
+                    let snd: u64 = if carve { fd_hash("block.cutting_board.carve_tool") } else { fd_hash("block.cutting_board.place_item") }
+                    hk_play_sound(snd, pos, 1.0f32, 0.8f32)
+                    sl[0u64].dirty = true
+                    marrow.Save.mark_dirty()
+                    marrow.Core.cancel_event()
+                }
+            }
+            return
+        }
+        if !FdStack.is_empty(held_stack) {
+            let tk: u8 = FdCatalog.tool_of(sl[0u64].cat, held_h)
+            if tk != TOOL_NONE && !cb.is_carved {
+                let fort: u32 = hk_player_enchant_level(pid, hslot, mc_hash("fortune"))
+                let outs: [FdStack; 4] = [FdStack.empty(); 4]
+                let fbonus: f32 = sl[0u64].cfg.cutting_board_fortune_bonus
+                let rng: prim.SplitMix64 = std.mem.replace<prim.SplitMix64>(mut sl[0u64].rng, prim.SplitMix64.new(1u64))
+                let (snd, n) = process_cutting_board(mut cb, sl[0u64].rb, tk, fort, fbonus, mut rng, mut outs)
+                sl[0u64].rng = move rng
+                if snd != 0u64 {
+                    sl[0u64].world.boards[bi] = cb
+                    let k: u64 = 0u64
+                    while k < n {
+                        hk_drop_at(mut sl[0u64], pos, outs[k], 0.25)
+                        k += 1u64
+                    }
+                    hk_play_sound(snd, pos, 1.0f32, 1.0f32)
+                    sl[0u64].dirty = true
+                    marrow.Save.mark_dirty()
+                    marrow.Core.cancel_event()
+                    return
+                }
+            }
+            return
+        }
+        // Empty hand removes stored item.
+        let out: FdStack = cb.stored
+        cb.stored = FdStack.empty()
+        cb.is_carved = false
+        sl[0u64].world.boards[bi] = cb
+        hk_give_or_drop(mut sl[0u64], pid, pos, out)
+        hk_play_sound(fd_hash("block.cutting_board.remove_item"), pos, 0.8f32, 1.0f32)
+        sl[0u64].dirty = true
+        marrow.Save.mark_dirty()
+        marrow.Core.cancel_event()
+        return
+    }
+
+    // 5. Cabinets (11) & Baskets (2): open 27-slot GUI.
+    if FdCatalog.is_cabinet(sl[0u64].cat, bh) || is_basket_hash(bh) {
+        if sneaking && held_h != 0u64 {
+            return
+        }
+        let is_cab: bool = FdCatalog.is_cabinet(sl[0u64].cat, bh)
+        let kind: u8 = if is_cab { C27_CABINET } else { C27_BASKET }
+        let ci: u64 = match FdWorld.find_container(sl[0u64].world, pos) {
+            .Some(idx) => idx,
+            .None => {
+                sl[0u64].world.containers.push(Container27State.new(pos, kind, facing, bh))
+                hk_register_c27_ports(pos)
+                sl[0u64].world.containers.len() - 1u64
+            }
+        }
+        if is_cab {
+            sl[0u64].world.containers[ci].open_count += 1u16
+            hk_sync_cabinet_blockstate(sl[0u64].cat, sl[0u64].world.containers[ci], true)
+            hk_play_sound(fd_hash("block.cabinet.open"), pos, 0.5f32, 1.0f32)
+        }
+        let sid: u16 = if is_cab { SCREEN_CABINET } else { SCREEN_BASKET }
+        hk_open_screen_server(mut sl[0u64], pid, sid, pos)
+        marrow.Core.cancel_event()
+        return
+    }
+
+    // 6. Rich Soil: hoe-tilling -> Rich Soil Farmland.
+    if bh == fd_hash("rich_soil") && FdCatalog.tool_of(sl[0u64].cat, held_h) == TOOL_HOE && ev.face != 0u8 {
+        if marrow.WorldRead.get_block(pos.dim, pos.x, pos.y + 1i32, pos.z) == 0u32 {
+            if hk_set_mod_block(pos.dim, pos.x, pos.y, pos.z, "rich_soil_farmland") {
+                if FdWorld.find_soil_crop(sl[0u64].world, pos) is .Some(sci) {
+                    sl[0u64].world.soil_crops[sci] = SoilCropState { pos, block_hash: fd_hash("rich_soil_farmland"), kind: SC_RICH_FARMLAND, stage: 0u8 }
+                } else {
+                    sl[0u64].world.soil_crops.push(SoilCropState { pos, block_hash: fd_hash("rich_soil_farmland"), kind: SC_RICH_FARMLAND, stage: 0u8 })
+                }
+                hk_play_sound(mc_hash("item.hoe.till"), pos, 1.0f32, 1.0f32)
+                sl[0u64].dirty = true
+                marrow.Save.mark_dirty()
+                marrow.Core.cancel_event()
+            }
+        }
+        return
+    }
+
+    // 7. Rope: extend downward when holding rope; sneak + empty hand reels bottom-most rope (incl. minY fix 1.3.3).
+    if bh == fd_hash("rope") {
+        let min_y: i32 = match marrow.WorldRead.world_info(pos.dim) {
+            .Some(wi) => wi.min_y,
+            .None => -64i32,
+        }
+        if held_h == fd_hash("rope") && !sneaking {
+            let ry: i32 = pos.y - 1i32
+            while ry >= min_y {
+                let rname: str = hk_block_state_name_at(pos.dim, pos.x, ry, pos.z)
+                if (rname == "farmersdelight:rope" || rname.starts_with("farmersdelight:rope[")) {
+                    ry -= 1i32
+                } else if rname == "minecraft:air" {
+                    if marrow.Data.find_def_id(content.TBL_BLOCK.to_u8(), fd_hash("rope")) is .Some(ridx) {
+                        if hk_consume_held(pid, hslot, held_h, 1i32, is_creative) {
+                            marrow.WorldWrite.set_block(pos.dim, pos.x, ry, pos.z, marrow.mod_block_state(ridx))
+                        hk_play_sound(mc_hash("block.wool.place"), pos_key(pos.dim, pos.x, ry, pos.z), 1.0f32, 1.0f32)
+                            marrow.Core.cancel_event()
+                        }
+                    }
+                    return
+                } else {
+                    return
+                }
+            }
+            return
+        }
+        if sneaking && held_h == 0u64 && sl[0u64].cfg.enable_rope_reeling {
+            let ry: i32 = pos.y - 1i32
+            while ry >= min_y {
+                let rname: str = hk_block_state_name_at(pos.dim, pos.x, ry, pos.z)
+                if (rname == "farmersdelight:rope" || rname.starts_with("farmersdelight:rope[")) {
+                    ry -= 1i32
+                } else {
+                    break
+                }
+            }
+            let target_y: i32 = ry + 1i32
+            marrow.WorldWrite.set_block(pos.dim, pos.x, target_y, pos.z, 0u32)
+            if !is_creative {
+                hk_give_or_drop(mut sl[0u64], pid, pos, FdStack.new(fd_hash("rope"), 1i32, 0u32))
+            }
+            hk_play_sound(mc_hash("block.wool.break"), pos_key(pos.dim, pos.x, target_y, pos.z), 1.0f32, 1.0f32)
+            marrow.Core.cancel_event()
+            return
+        }
+        return
+    }
+
+    // 8. Pies: knife slices off 1 slice (direct eating awaits FD-GAP-04 FoodData write opcode).
+    if sl[0u64].cat.pie_slice.lookup(bh) is .Some(slice_h) {
+        if FdCatalog.is_knife(sl[0u64].cat, held_h) {
+            let fi: u64 = match FdWorld.find_food_block(sl[0u64].world, pos) {
+                .Some(idx) => idx,
+                .None => {
+                    sl[0u64].world.food_blocks.push(FoodBlockState { pos, block_hash: bh, facing, is_pie: true, value: 0u8 })
+                    sl[0u64].world.food_blocks.len() - 1u64
+                }
+            }
+            let fb: FoodBlockState = sl[0u64].world.food_blocks[fi]
+            let step: FoodBlockStep = step_pie_slice(mut fb, slice_h)
+            if step.handled {
+                if step.remove_block {
+                    let _: Option<FoodBlockState> = swap_remove_copy<FoodBlockState>(mut sl[0u64].world.food_blocks, fi)
+                    marrow.WorldWrite.set_block(pos.dim, pos.x, pos.y, pos.z, 0u32)
+                } else {
+                    sl[0u64].world.food_blocks[fi] = fb
+                    hk_sync_food_blockstate(sl[0u64].cat, fb)
+                }
+                hk_drop_at(mut sl[0u64], pos, step.output, 0.25)
+                hk_play_sound(step.sound_hash, pos, 0.8f32, 0.8f32)
+                sl[0u64].dirty = true
+                marrow.Save.mark_dirty()
+                marrow.Core.cancel_event()
+            }
+        }
+        return
+    }
+
+    // 9. Feasts: serve with matching container (or bare hand for Rice Roll Medley).
+    if sl[0u64].cat.feast_spec.lookup(bh) is .Some(spec) {
+        let fi: u64 = match FdWorld.find_food_block(sl[0u64].world, pos) {
+            .Some(idx) => idx,
+            .None => {
+                sl[0u64].world.food_blocks.push(FoodBlockState { pos, block_hash: bh, facing, is_pie: false, value: spec.max_servings })
+                sl[0u64].world.food_blocks.len() - 1u64
+            }
+        }
+        let fb: FoodBlockState = sl[0u64].world.food_blocks[fi]
+        let step: FoodBlockStep = step_feast_serve(mut fb, spec, held_h)
+        if step.handled {
+            if step.consume_container && !hk_consume_held(pid, hslot, held_h, 1i32, is_creative) {
+                return
+            }
+            if step.remove_block {
+                let _: Option<FoodBlockState> = swap_remove_copy<FoodBlockState>(mut sl[0u64].world.food_blocks, fi)
+                marrow.WorldWrite.set_block(pos.dim, pos.x, pos.y, pos.z, 0u32)
+            } else {
+                sl[0u64].world.food_blocks[fi] = fb
+                hk_sync_food_blockstate(sl[0u64].cat, fb)
+            }
+            hk_give_or_drop(mut sl[0u64], pid, pos, step.output)
+            hk_play_sound(step.sound_hash, pos, 1.0f32, 1.0f32)
+            sl[0u64].dirty = true
+            marrow.Save.mark_dirty()
+            marrow.Core.cancel_event()
+        }
+        return
+    }
+}
+
+/// Mod item action hook (`HOOK_ITEM_ACTION`): knife pumpkin carving and seed planting on farmland.
+pub fn on_item_action() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data, marrow.Save } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    if ev.hook_id == 0u16 || ev.item_hash == 0u64 {
+        return
+    }
+    if (ev.flags & marrow.EV_FLAG_ENTITY_INTERACT) != 0u32 {
+        return
+    }
+    // Only handle useOn (block_hash != 0).
+    if ev.block_hash == 0u64 {
+        return
+    }
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    let pos: PosKey = pos_key(ev.dim, ev.x, ev.y, ev.z)
+    let pid: u32 = hk_resolve_player(ev.player_id)
+    let is_creative: bool = (ev.flags & FD_EV_CREATIVE) != 0u32
+    let hslot: u16 = hk_held_slot(pid, ev)
+    let ih: u64 = ev.item_hash
+
+    // Knife right-click on vanilla pumpkin -> carved pumpkin + 4 pumpkin seeds.
+    if FdCatalog.is_knife(sl[0u64].cat, ih) && ev.block_hash == mc_hash("pumpkin") {
+        let dir: u8 = if ev.face >= 2u8 && ev.face <= 5u8 {
+            ev.face
+        } else {
+            match marrow.WorldRead.player_pose(pid) {
+                .Some((_, yaw, _)) => horizontal_facing_from_yaw_opposite(yaw),
+                .None => 2u8,
+            }
+        }
+        let fnm: str = facing_name(dir)
+        if hk_set_state_by_name(pos.dim, pos.x, pos.y, pos.z, "minecraft:carved_pumpkin[facing=${fnm}]") {
+            let (dx, _, dz) = facing_step(dir)
+            let dp: PosKey = pos_key(pos.dim, pos.x + dx, pos.y, pos.z + dz)
+            hk_drop_at(mut sl[0u64], dp, FdStack.new(mc_hash("pumpkin_seeds"), 4i32, 0u32), 0.2)
+            hk_play_sound(mc_hash("block.pumpkin.carve"), pos, 1.0f32, 1.0f32)
+            marrow.Core.cancel_event()
+        }
+        return
+    }
+
+    // Seed / onion planting on farmland or rich_soil_farmland (top face).
+    if ev.face == 1u8 && (ev.block_hash == mc_hash("farmland") || ev.block_hash == fd_hash("rich_soil_farmland")) {
+        let crop_path: str = if ih == fd_hash("cabbage_seeds") {
+            "cabbages"
+        } else if ih == fd_hash("tomato_seeds") {
+            "budding_tomatoes"
+        } else if ih == fd_hash("onion") {
+            "onions"
+        } else {
+            ""
+        }
+        if !crop_path.is_empty() && marrow.WorldRead.get_block(pos.dim, pos.x, pos.y + 1i32, pos.z) == 0u32 {
+            if marrow.Data.find_def_id(content.TBL_BLOCK.to_u8(), fd_hash(crop_path)) is .Some(cidx) {
+                if hk_consume_held(pid, hslot, ih, 1i32, is_creative) {
+                    marrow.WorldWrite.set_block(pos.dim, pos.x, pos.y + 1i32, pos.z, marrow.mod_block_state(cidx))
+                let cp: PosKey = pos_key(pos.dim, pos.x, pos.y + 1i32, pos.z)
+                sl[0u64].world.soil_crops.push(SoilCropState { pos: cp, block_hash: fd_hash(crop_path), kind: SC_CROP, stage: 0u8 })
+                hk_play_sound(mc_hash("item.crop.plant"), cp, 1.0f32, 1.0f32)
+                    sl[0u64].dirty = true
+                    marrow.Save.mark_dirty()
+                    marrow.Core.cancel_event()
+                }
+            }
+        }
+    }
+}
+
+/// Combat damage hook (`HOOK_COMBAT_DAMAGE`): Backstabbing multiplier (pending FD-GAP-07 host writeback)
+/// and Skillet melee hit sound.
+pub fn on_combat_damage() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let ev: marrow.CombatEvent = marrow.current_combat_event()
+    if ev.attacker_id == 0u64 || ev.target_id == 0u64 {
+        return
+    }
+    let atk_pid: u32 = (ev.attacker_id & 0xFFFF_FFFFu64).to_u32()
+    let sel: u32 = marrow.WorldRead.player_selected_slot(atk_pid.to_u64())
+    let slot: u16 = if sel < 9u32 { sel.to_u16() } else { 0u16 }
+    let held: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(atk_pid, slot))
+    if FdStack.is_empty(held) {
+        return
+    }
+    let atk_pos: marrow.Vec3d = marrow.WorldRead.player_pos(atk_pid)
+    let atk_dim: i32 = marrow.WorldRead.player_dim(atk_pid)
+    if held.item_hash == fd_hash("skillet") {
+        let snd: u64 = if ev.amount >= 6.0f32 { fd_hash("item.skillet.attack.strong") } else { fd_hash("item.skillet.attack.weak") }
+        marrow.WorldWrite.play_sound(snd, 0u64, atk_dim, atk_pos, 1.0f32, 1.0f32, 0u16)
+        return
+    }
+    let lvl: u32 = hk_player_enchant_level(atk_pid, slot, fd_hash("backstabbing"))
+    if lvl > 0u32 {
+        if marrow.WorldRead.entity_get(ai.EntityId { bits: ev.target_id }) is .Some(tinfo) {
+            if backstab_is_behind(tinfo.pos, tinfo.yaw, atk_pos) {
+                let boosted: f32 = backstab_damage(ev.amount, lvl)
+                marrow.apply_damage_outcome(.Modify { amount: boosted })
+                marrow.WorldWrite.play_sound(mc_hash("entity.player.attack.crit"), 0u64, atk_dim, atk_pos, 1.0f32, 1.0f32, 0u16)
+            }
+        }
+    }
+}
+
+/// Chunk load hook (`HOOK_CHUNK_LOAD`).
+pub fn on_chunk_load() needs { marrow.Core } {
+    let _ev: marrow.EventContext = marrow.Core.event_context()
+}
+
+/// Chunk unload hook (`HOOK_CHUNK_UNLOAD`).
+pub fn on_chunk_unload() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    if ev.hook_id == 0u16 {
+        return
+    }
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    if sl[0u64].active_screen != SCREEN_NONE {
+        let p: PosKey = sl[0u64].active_pos
+        if p.dim == ev.dim && (p.x >> 4i32) == ev.cx && (p.z >> 4i32) == ev.cz {
+            hk_close_active_screen_server(mut sl[0u64])
+        }
+    }
+}
+
+/// Chunk generation hook (`HOOK_CHUNK_GEN`): deterministic wild crop & mushroom colony patches.
+pub fn on_chunk_gen() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    if ev.hook_id == 0u16 || ev.dim != 0i32 {
+        return
+    }
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    if sl[0u64].biome_buckets.is_empty() {
+        hk_refresh_biomes(mut sl[0u64])
+    }
+    let seed: u64 = marrow.Core.rng_seed()
+    generate_wild_crops_in_chunk(ev.dim, ev.cx, ev.cz, seed, sl[0u64].biome_buckets.view_of())
+}
+
+/// World load hook (`HOOK_WORLD_LOAD`): always clears transient UI state (no ghost screens).
+pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marrow.Data } {
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    hk_unregister_all_ports(sl[0u64].world)
+    hk_clear_ui_only(mut sl[0u64])
+    sl[0u64].biome_buckets.clear()
+    sl[0u64].cfg = load_fd_config()
+    marrow.Save.cfg_set(FD_CFG_TRANSIENT_SCREEN, "0")
+
+    let probe: [u8; 0] = []
+    let len_rc: i64 = marrow.Save.load_blob(FD_SAVE_KEY_WORLD, mut probe)
+    if len_rc == -1i64 {
+        // Confirmed absent (fresh world).
+        FdWorld.clear(mut sl[0u64].world)
+        sl[0u64].load_failed = false
+        sl[0u64].dirty = false
+        hk_refresh_biomes(mut sl[0u64])
+        return
+    }
+    if len_rc < 0i64 || len_rc.to_u64() > MAX_SAVE_BYTES {
+        FdWorld.clear(mut sl[0u64].world)
+        sl[0u64].load_failed = true
+        sl[0u64].dirty = false
+        marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: world save probe failed (rc=${len_rc})")
+        return
+    }
+    let n: u64 = len_rc.to_u64()
+    let buf: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        buf.push(0u8)
+        i += 1u64
+    }
+    let got: i64 = marrow.Save.load_blob(FD_SAVE_KEY_WORLD, mut buf.items.slice_mut(0u64, n))
+    if got != len_rc {
+        FdWorld.clear(mut sl[0u64].world)
+        sl[0u64].load_failed = true
+        sl[0u64].dirty = false
+        marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: world save read mismatch (${got} vs ${len_rc})")
+        return
+    }
+    match decode_world_save(buf.view_of()) {
+        .Some(w) => {
+            sl[0u64].world = move w
+            sl[0u64].load_failed = false
+            sl[0u64].dirty = false
+            hk_register_all_ports(sl[0u64].world)
+            let pmi: u64 = 0u64
+            while pmi < sl[0u64].world.pot_meals.len() {
+                let pm: PotMealEntry = sl[0u64].world.pot_meals[pmi]
+                if encode_pot_meal_mcp1(pm.meal, pm.container_hash) is .Some((mid, payload)) {
+                    let _: bool = marrow.WorldWrite.component_intern(mid, payload.view_of())
+                }
+                pmi += 1u64
+            }
+            marrow.Core.log(
+                marrow.LogLevel.Info,
+                "farmersdelight: loaded world (stoves=${sl[0u64].world.stoves.len()}, pots=${sl[0u64].world.pots.len()}, c27=${sl[0u64].world.containers.len()})",
+            )
+        }
+        .None => {
+            FdWorld.clear(mut sl[0u64].world)
+            sl[0u64].load_failed = true
+            sl[0u64].dirty = false
+            marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: corrupt FDSV save blob rejected")
+        }
+    }
+    hk_refresh_biomes(mut sl[0u64])
+}
+
+/// World save hook (`HOOK_WORLD_SAVE`).
+pub fn on_world_save() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    if sl[0u64].dirty {
+        let _: bool = hk_save_world_now(mut sl[0u64])
+    }
+}
+
+/// Player join hook (`HOOK_PLAYER_JOIN`).
+pub fn on_player_join() needs { marrow.Core } {
+    let _ev: marrow.EventContext = marrow.Core.event_context()
+}
+
+/// Player leave hook (`HOOK_PLAYER_LEAVE`): refunds any carried cursor stack cleanly.
+pub fn on_player_leave() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    if sl[0u64].active_screen != SCREEN_NONE && (ev.player_id == 0u32 || ev.player_id == sl[0u64].active_player) {
+        hk_close_active_screen_server(mut sl[0u64])
+    }
+}
+
+/// Server inbound custom payload hook (`HOOK_NET_C2S`).
+pub fn on_net_c2s() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net, marrow.Save } {
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    let ch: u64 = marrow.channel_hash(FD_CHAN_C2S)
+    let buf: [u8; 64] = [0u8; 64]
+    let i: u32 = 0u32
+    while i < MAX_C2S_PER_TICK {
+        let .Some((sender, n_u32)) = marrow.Net.recv(ch, mut buf) else {
+            break
+        }
+        let n: u64 = n_u32.to_u64()
+        if n <= buf.len() {
+            if decode_c2s(buf[0u64..n]) is .Some(pkt) {
+                hk_handle_c2s(mut sl[0u64], sender, pkt)
+            }
+        }
+        i += 1u32
+    }
+}
+
+/// Client inbound custom payload hook (`HOOK_NET_S2C`).
+pub fn on_net_s2c() needs { marrow.Core, marrow.Net, marrow.Ui } {
+    let .Some(lease) = hk_claim() else { return }
+    defer hk_release(move lease)
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    let ch: u64 = marrow.channel_hash(FD_CHAN_S2C)
+    let buf: [u8; 64] = [0u8; 64]
+    let i: u32 = 0u32
+    while i < 32u32 {
+        let .Some((_, n_u32)) = marrow.Net.recv(ch, mut buf) else {
+            break
+        }
+        let n: u64 = n_u32.to_u64()
+        if n <= buf.len() {
+            if decode_s2c(buf[0u64..n]) is .Some(pkt) {
+                match pkt {
+                    .ScreenClosed { screen_id } => {
+                        if sl[0u64].active_screen == screen_id {
+                            hk_clear_ui_only(mut sl[0u64])
+                            let _: bool = marrow.Ui.close_local_screen()
+                        }
+                    }
+                    .RichSoilBoost { .. } => {
+                        // Bone-meal particle spawn awaits FD-GAP-11 particle opcode.
+                    }
+                }
+            }
+        }
+        i += 1u32
+    }
+}

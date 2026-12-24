@@ -1,0 +1,765 @@
+namespace farmersdelight
+
+// Authentic Minecraft-native immediate-mode GUIs and HUD overlays built strictly
+// on `kit_vanilla` and `marrow.Ui` (zero vanilla-derived GUI PNG sheets, 0px
+// corner radius, integer-pixel snapping, tactile 9-slice stone bevels, recessed
+// inset wells, and JEI HUD exclusion regions).
+
+/// Standard container panel width in logical pixels.
+pub const GUI_PANEL_W: f32 = 176.0f32
+/// Standard container panel height in logical pixels.
+pub const GUI_PANEL_H: f32 = 166.0f32
+/// Docked Cooking Pot Recipe Book width in logical pixels.
+pub const GUI_RBOOK_W: f32 = 147.0f32
+/// Docked Cooking Pot Recipe Book height in logical pixels.
+pub const GUI_RBOOK_H: f32 = 166.0f32
+/// Recipes displayed per Recipe Book page (`5 x 4`).
+pub const GUI_RBOOK_PER_PAGE: u64 = 20u64
+
+/// Session-only client UI state for the Cooking Pot Recipe Book (never persisted).
+pub struct RecipeBookUi {
+    /// Whether the docked Recipe Book drawer is open.
+    pub open: bool
+    /// Active category tab (`TAB_ALL`, `TAB_MEALS`, `TAB_DRINKS`, `TAB_MISC`).
+    pub tab: u8
+    /// Whether to filter down to currently cookable recipes only.
+    pub cookable_only: bool
+    /// Zero-based page index.
+    pub page: u32
+    /// Current search query string.
+    pub search: str
+    /// Whether the search box currently holds keyboard focus.
+    pub search_focused: bool
+}
+
+/// Creates a fresh closed `RecipeBookUi`.
+pub fn RecipeBookUi.new() -> RecipeBookUi {
+    RecipeBookUi {
+        open: false
+        tab: TAB_ALL
+        cookable_only: false
+        page: 0u32
+        search: "".clone()
+        search_focused: false
+    }
+}
+
+/// Resets transient `RecipeBookUi` state on screen close or world load.
+pub fn RecipeBookUi.reset(mut r: RecipeBookUi) {
+    r.open = false
+    r.tab = TAB_ALL
+    r.cookable_only = false
+    r.page = 0u32
+    r.search = "".clone()
+    r.search_focused = false
+}
+
+/// User actions emitted by one GUI frame.
+@derive(Copy, Eq)
+pub struct GuiFrameAction {
+    /// Clicked combined slot index, or `-1` when none.
+    pub slot_idx: i32
+    /// `ACT_*` action code for `slot_idx`.
+    pub slot_act: u8
+    /// Action argument (hotbar index or drop-all flag).
+    pub slot_arg: u8
+    /// Clicked Recipe Book recipe index, or `-1` when none.
+    pub fill_recipe_idx: i32
+    /// Whether the player clicked the Cooking Pot progress arrow to open JEI.
+    pub open_jei_cooking: bool
+}
+
+/// Returns an empty `GuiFrameAction`.
+pub fn GuiFrameAction.none() -> GuiFrameAction {
+    GuiFrameAction {
+        slot_idx: -1i32
+        slot_act: ACT_NONE
+        slot_arg: 0u8
+        fill_recipe_idx: -1i32
+        open_jei_cooking: false
+    }
+}
+
+priv fn g_fill(x: f32, y: f32, w: f32, h: f32, rgba: u32) needs { marrow.Ui } {
+    if !(w > 0.0f32) || !(h > 0.0f32) {
+        return
+    }
+    marrow.Ui.surface(
+        marrow.rect(std.f32.floor(x), std.f32.floor(y), std.f32.floor(w), std.f32.floor(h)),
+        marrow.SurfaceStyle {
+            mode: marrow.SURF_SOLID_RECT
+            rgba0: rgba
+            rgba1: 0u32
+            radius_px: 0u8
+            border_half_px: 0u8
+            uv: (0u16, 0u16, 0u16, 0u16)
+            aux: (0u8, 0u8, 0u8, 0u8)
+            flags: 0u8
+        },
+    )
+}
+
+priv fn g_draw_backdrop(vw: f32, vh: f32) needs { marrow.Ui } {
+    marrow.Ui.push_layer(marrow.UiLayer.Bg)
+    g_fill(0.0f32, 0.0f32, vw, vh, 0x0000_0080u32)
+    marrow.Ui.pop_layer()
+}
+
+priv fn g_in_rect(mx: f32, my: f32, r: marrow.Rect) -> bool {
+    mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h
+}
+
+priv fn g_ascii_lower_contains(hay: str, needle: str) -> bool {
+    if needle.is_empty() {
+        return true
+    }
+    let hb: [u8] = hay
+    let nb: [u8] = needle
+    if nb.len() > hb.len() {
+        return false
+    }
+    let limit: u64 = hb.len() - nb.len()
+    let i: u64 = 0u64
+    while i <= limit {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < nb.len() {
+            let a: u8 = hb[i + j]
+            let b: u8 = nb[j]
+            let la: u8 = if a >= 'A' && a <= 'Z' { a + 32u8 } else { a }
+            let lb: u8 = if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }
+            if la != lb {
+                ok = false
+                break
+            }
+            j += 1u64
+        }
+        if ok {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Draws a crisp clean-room 17x15 pixel-art campfire heat indicator.
+priv fn g_draw_heat_icon(x: f32, y: f32, heated: bool) needs { marrow.Ui } {
+    let base_dark: u32 = if heated { 0x5C3A21FFu32 } else { 0x6E6E6EFFu32 }
+    let base_hi: u32 = if heated { 0x8A5A36FFu32 } else { 0x8B8B8BFFu32 }
+    // Bottom grate / log bar (15x3)
+    g_fill(x + 1.0f32, y + 12.0f32, 15.0f32, 2.0f32, base_dark)
+    g_fill(x + 2.0f32, y + 11.0f32, 13.0f32, 1.0f32, base_hi)
+    if !heated {
+        // Recessed 3-tongue unlit silhouette
+        let s: u32 = 0x7A7A7AFFu32
+        g_fill(x + 8.0f32, y + 2.0f32, 1.0f32, 8.0f32, s)
+        g_fill(x + 7.0f32, y + 4.0f32, 3.0f32, 6.0f32, s)
+        g_fill(x + 6.0f32, y + 7.0f32, 5.0f32, 3.0f32, s)
+        g_fill(x + 3.0f32, y + 6.0f32, 2.0f32, 4.0f32, s)
+        g_fill(x + 2.0f32, y + 8.0f32, 1.0f32, 2.0f32, s)
+        g_fill(x + 12.0f32, y + 6.0f32, 2.0f32, 4.0f32, s)
+        g_fill(x + 14.0f32, y + 8.0f32, 1.0f32, 2.0f32, s)
+        return
+    }
+    let outer: u32 = 0xD9480FFFu32
+    let mid: u32 = 0xF7931EFFu32
+    let core: u32 = 0xFFE66DFFu32
+    // Center flame
+    g_fill(x + 8.0f32, y + 1.0f32, 1.0f32, 10.0f32, outer)
+    g_fill(x + 7.0f32, y + 3.0f32, 3.0f32, 8.0f32, outer)
+    g_fill(x + 6.0f32, y + 6.0f32, 5.0f32, 5.0f32, outer)
+    g_fill(x + 7.0f32, y + 5.0f32, 3.0f32, 6.0f32, mid)
+    g_fill(x + 8.0f32, y + 7.0f32, 1.0f32, 4.0f32, core)
+    g_fill(x + 7.0f32, y + 9.0f32, 3.0f32, 2.0f32, core)
+    // Left & right tongues
+    g_fill(x + 2.0f32, y + 5.0f32, 2.0f32, 6.0f32, outer)
+    g_fill(x + 3.0f32, y + 7.0f32, 2.0f32, 4.0f32, mid)
+    g_fill(x + 13.0f32, y + 5.0f32, 2.0f32, 6.0f32, outer)
+    g_fill(x + 12.0f32, y + 7.0f32, 2.0f32, 4.0f32, mid)
+}
+
+/// Draws the recessed pot-shaped meal display frame around `(sx, sy)` (18x18 slot at `lx+123, ty+25`).
+priv fn g_draw_pot_meal_frame(sx: f32, sy: f32) needs { marrow.Ui } {
+    let dark: u32 = 0x373737FFu32
+    let mid: u32 = 0x8B8B8BFFu32
+    let light: u32 = 0xFFFFFFFFu32
+    let px: f32 = sx - 4.0f32
+    let py: f32 = sy - 3.0f32
+    // Lid knob & lid bar above pot body
+    g_fill(px + 10.0f32, py - 6.0f32, 6.0f32, 3.0f32, dark)
+    g_fill(px + 11.0f32, py - 5.0f32, 4.0f32, 2.0f32, mid)
+    g_fill(px, py - 3.0f32, 26.0f32, 2.0f32, dark)
+    g_fill(px + 1.0f32, py - 2.0f32, 24.0f32, 1.0f32, mid)
+    g_fill(px, py - 1.0f32, 26.0f32, 1.0f32, light)
+    // Recessed pot body (26x23) with 2px notched bottom corners
+    g_fill(px, py + 1.0f32, 26.0f32, 19.0f32, mid)
+    g_fill(px + 2.0f32, py + 20.0f32, 22.0f32, 2.0f32, mid)
+    // Top & left dark bevel
+    g_fill(px, py + 1.0f32, 25.0f32, 1.0f32, dark)
+    g_fill(px, py + 1.0f32, 1.0f32, 19.0f32, dark)
+    g_fill(px + 1.0f32, py + 20.0f32, 1.0f32, 1.0f32, dark)
+    // Right & bottom light bevel
+    g_fill(px + 25.0f32, py + 1.0f32, 1.0f32, 19.0f32, light)
+    g_fill(px + 24.0f32, py + 20.0f32, 1.0f32, 1.0f32, light)
+    g_fill(px + 2.0f32, py + 21.0f32, 22.0f32, 1.0f32, light)
+    // Small downward arrow pointing toward output slot
+    let arr: u32 = 0x6E6E6EFFu32
+    g_fill(px + 10.0f32, py + 24.0f32, 6.0f32, 1.0f32, arr)
+    g_fill(px + 11.0f32, py + 25.0f32, 4.0f32, 1.0f32, arr)
+    g_fill(px + 12.0f32, py + 26.0f32, 2.0f32, 1.0f32, arr)
+}
+
+/// Draws a subtle pixel-art ladle glyph between the container and output slots.
+priv fn g_draw_ladle_icon(x: f32, y: f32) needs { marrow.Ui } {
+    let c: u32 = 0x6E6E6EFFu32
+    g_fill(x, y, 2.0f32, 1.0f32, c)
+    g_fill(x + 2.0f32, y + 1.0f32, 1.0f32, 9.0f32, c)
+    g_fill(x + 2.0f32, y + 9.0f32, 7.0f32, 2.0f32, c)
+    g_fill(x + 3.0f32, y + 11.0f32, 5.0f32, 1.0f32, c)
+}
+
+/// Draws a faint empty-bowl silhouette inside the Cooking Pot container slot.
+priv fn g_draw_empty_bowl_hint(sx: f32, sy: f32) needs { marrow.Ui } {
+    let c: u32 = 0x6E6E6EFFu32
+    g_fill(sx + 4.0f32, sy + 9.0f32, 10.0f32, 1.0f32, c)
+    g_fill(sx + 4.0f32, sy + 10.0f32, 1.0f32, 2.0f32, c)
+    g_fill(sx + 13.0f32, sy + 10.0f32, 1.0f32, 2.0f32, c)
+    g_fill(sx + 5.0f32, sy + 12.0f32, 8.0f32, 1.0f32, c)
+    g_fill(sx + 6.0f32, sy + 13.0f32, 6.0f32, 1.0f32, c)
+}
+
+/// Draws a crisp clean-room green recipe-book pixel icon inside a `20x18` button.
+priv fn g_draw_book_icon(bx: f32, by: f32) needs { marrow.Ui } {
+    g_fill(bx + 5.0f32, by + 3.0f32, 10.0f32, 12.0f32, 0x1B3B1BFFu32)
+    g_fill(bx + 6.0f32, by + 4.0f32, 8.0f32, 9.0f32, 0x3B8C3BFFu32)
+    g_fill(bx + 6.0f32, by + 4.0f32, 2.0f32, 9.0f32, 0x2D6A2DFFu32)
+    g_fill(bx + 6.0f32, by + 13.0f32, 8.0f32, 1.0f32, 0xEDE6D6FFu32)
+    g_fill(bx + 9.0f32, by + 6.0f32, 3.0f32, 2.0f32, 0xE6C25AFFu32)
+}
+
+priv fn g_emit_item_tooltip(
+    id: str,
+    cat: FdCatalog,
+    cfg: FdConfig,
+    stack: FdStack,
+    extra_served_on: u64,
+) needs { marrow.Ui } {
+    if FdStack.is_empty(stack) {
+        return
+    }
+    let title: str = FdCatalog.item_name(cat, stack.item_hash)
+    let show_title: str = if title.is_empty() { "Item".clone() } else { title }
+    let lines: Vec<str> = Vec.new<str>()
+    if extra_served_on != 0u64 {
+        let cn: str = FdCatalog.item_name(cat, extra_served_on)
+        if !cn.is_empty() {
+            lines.push("Served on: ${cn}")
+        }
+    }
+    if cfg.enable_food_effect_tooltip {
+        if cat.food_by_hash.lookup(stack.item_hash) is .Some(fs) {
+            let line: str = food_effect_tooltip_line(fs)
+            if !line.is_empty() {
+                lines.push(move line)
+            }
+        } else if stack.item_hash == fd_hash("horse_feed") {
+            lines.push("When fed to a tamed mount: Speed II, Jump Boost (05:00)".clone())
+        }
+    }
+    kit_vanilla.mc_tooltip_sdk(id, show_title, lines.view_of())
+}
+
+priv fn g_render_player_inv(
+    th: kit_vanilla.VanillaTheme,
+    cat: FdCatalog,
+    lx: f32,
+    ty: f32,
+    base_slot: u64,
+    pinv: [FdStack; 36],
+    mx: f32,
+    my: f32,
+    mut act: GuiFrameAction,
+    mut hovered_stack: FdStack,
+) needs { marrow.Ui } {
+    kit_vanilla.mc_label_sdk(th, "fd_inv_lbl", "Inventory", lx + 8.0f32, ty + 72.0f32)
+    // Main 3x9 (player slots 9..=35)
+    let row: u64 = 0u64
+    while row < 3u64 {
+        let col: u64 = 0u64
+        while col < 9u64 {
+            let pi: u64 = 9u64 + row * 9u64 + col
+            let r: marrow.Rect = marrow.rect(lx + 7.0f32 + col.to_f32() * 18.0f32, ty + 83.0f32 + row.to_f32() * 18.0f32, 18.0f32, 18.0f32)
+            let sid: str = "fd_p_${pi}"
+            let sa: marrow.SlotAction = kit_vanilla.mc_slot_sdk(th, sid, FdCatalog.to_item_view(cat, pinv[pi]), 0u8, r)
+            let (code, arg) = encode_slot_action(sa)
+            if code != ACT_NONE && act.slot_idx < 0i32 {
+                act.slot_idx = (base_slot + pi).to_i32()
+                act.slot_act = code
+                act.slot_arg = arg
+            }
+            if g_in_rect(mx, my, r) && !FdStack.is_empty(pinv[pi]) {
+                hovered_stack = pinv[pi]
+            }
+            col += 1u64
+        }
+        row += 1u64
+    }
+    // Hotbar 1x9 (player slots 0..=8)
+    let col: u64 = 0u64
+    while col < 9u64 {
+        let r: marrow.Rect = marrow.rect(lx + 7.0f32 + col.to_f32() * 18.0f32, ty + 141.0f32, 18.0f32, 18.0f32)
+        let sid: str = "fd_p_${col}"
+        let sa: marrow.SlotAction = kit_vanilla.mc_slot_sdk(th, sid, FdCatalog.to_item_view(cat, pinv[col]), 0u8, r)
+        let (code, arg) = encode_slot_action(sa)
+        if code != ACT_NONE && act.slot_idx < 0i32 {
+            act.slot_idx = (base_slot + col).to_i32()
+            act.slot_act = code
+            act.slot_arg = arg
+        }
+        if g_in_rect(mx, my, r) && !FdStack.is_empty(pinv[col]) {
+            hovered_stack = pinv[col]
+        }
+        col += 1u64
+    }
+}
+
+priv fn g_render_carried(cat: FdCatalog, carried: FdStack, mx: f32, my: f32) needs { marrow.Ui } {
+    if FdStack.is_empty(carried) {
+        return
+    }
+    marrow.Ui.push_layer(marrow.UiLayer.Drag)
+    let r: marrow.Rect = marrow.rect(std.f32.floor(mx - 8.0f32), std.f32.floor(my - 8.0f32), 16.0f32, 16.0f32)
+    marrow.Ui.item("fd_carried", FdCatalog.to_item_view(cat, carried), r)
+    marrow.Ui.pop_layer()
+}
+
+priv fn g_render_recipe_book(
+    th: kit_vanilla.VanillaTheme,
+    bx: f32,
+    by: f32,
+    pot: CookingPotState,
+    pinv: [FdStack; 36],
+    rb: FdRecipeBook,
+    cat: FdCatalog,
+    mut rui: RecipeBookUi,
+    mx: f32,
+    my: f32,
+    carried_empty: bool,
+    mut act: GuiFrameAction,
+) needs { marrow.Ui } {
+    let panel: marrow.Rect = marrow.rect(bx, by, GUI_RBOOK_W, GUI_RBOOK_H)
+    marrow.Ui.r#region("fd_rbook_excl", panel, true)
+    kit_vanilla.container_panel_sdk(th, "fd_rbook_panel", "", panel)
+
+    // 4 left-docked beveled icon tabs: All, Meals, Drinks, Misc.
+    let tab_ids: [u8; 4] = [TAB_ALL, TAB_MEALS, TAB_DRINKS, TAB_MISC]
+    let tab_names: [str; 4] = ["All Recipes", "Meals", "Drinks", "Misc"]
+    let tab_icons: [u64; 4] = [fd_hash("cooking_pot"), fd_hash("beef_stew"), fd_hash("apple_cider"), fd_hash("dumplings")]
+    let hovered_tab: i32 = -1i32
+    let ti: u64 = 0u64
+    while ti < 4u64 {
+        let active: bool = rui.tab == tab_ids[ti]
+        let tr: marrow.Rect = marrow.rect(bx - 24.0f32, by + 6.0f32 + ti.to_f32() * 25.0f32, 24.0f32, 22.0f32)
+        marrow.Ui.r#region("fd_rb_tab_ex_${ti}", tr, true)
+        if kit_vanilla.mc_tab_sdk(th, "fd_rb_tab_${ti}", "", active, tr) {
+            rui.tab = tab_ids[ti]
+            rui.page = 0u32
+        }
+        let iv: marrow.ItemView = FdCatalog.to_item_view(cat, FdStack.new(tab_icons[ti], 1i32, 0u32))
+        marrow.Ui.item("fd_rb_ti_${ti}", iv, marrow.rect(tr.x + 4.0f32, tr.y + 3.0f32, 16.0f32, 16.0f32))
+        if g_in_rect(mx, my, tr) {
+            hovered_tab = ti.to_i32()
+        }
+        ti += 1u64
+    }
+
+    // Search input box + cookable-only toggle button.
+    let sr_outer: marrow.Rect = marrow.rect(bx + 8.0f32, by + 9.0f32, 100.0f32, 16.0f32)
+    g_fill(sr_outer.x, sr_outer.y, sr_outer.w, 1.0f32, 0x3737_37FFu32)
+    g_fill(sr_outer.x, sr_outer.y, 1.0f32, sr_outer.h, 0x3737_37FFu32)
+    g_fill(sr_outer.x, sr_outer.y + sr_outer.h - 1.0f32, sr_outer.w, 1.0f32, 0xFFFF_FFFFu32)
+    g_fill(sr_outer.x + sr_outer.w - 1.0f32, sr_outer.y, 1.0f32, sr_outer.h, 0xFFFF_FFFFu32)
+    let sr: marrow.Rect = marrow.rect(bx + 9.0f32, by + 10.0f32, 98.0f32, 14.0f32)
+    let ir: marrow.InputResult = marrow.Ui.text_edit("fd_rb_search", rui.search, "Search...", 48u32, sr, marrow.EDIT_FLAG_BORDERLESS)
+    if ir.changed {
+        rui.search = ir.value
+        rui.page = 0u32
+    }
+    rui.search_focused = ir.focused
+
+    let fr: marrow.Rect = marrow.rect(bx + 112.0f32, by + 9.0f32, 27.0f32, 16.0f32)
+    let flbl: str = if rui.cookable_only { "OK" } else { "ALL" }
+    if kit_vanilla.mc_button_sdk(th, "fd_rb_filter", flbl, true, fr) {
+        rui.cookable_only = !rui.cookable_only
+        rui.page = 0u32
+    }
+
+    // Collect filtered recipe indices (max 28).
+    let matches: [u32; 32] = [0u32; 32]
+    let cookable: [bool; 32] = [false; 32]
+    let mc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < rb.cooking.len() && mc < 32u64 {
+        let tab_ok: bool = rui.tab == TAB_ALL || rb.cooking[i].tab == rui.tab
+        let q_ok: bool = g_ascii_lower_contains(rb.cooking[i].display_name, rui.search)
+        if tab_ok && q_ok {
+            let can: bool = can_fill_cooking_recipe(rb, i.to_u32(), pot, pinv)
+            if !rui.cookable_only || can {
+                matches[mc] = i.to_u32()
+                cookable[mc] = can
+                mc += 1u64
+            }
+        }
+        i += 1u64
+    }
+
+    let pages: u32 = if mc == 0u64 { 1u32 } else { ((mc + GUI_RBOOK_PER_PAGE - 1u64) / GUI_RBOOK_PER_PAGE).to_u32() }
+    if rui.page >= pages {
+        rui.page = pages - 1u32
+    }
+
+    // Single recessed well holding 5x4 recipe cells.
+    let well: marrow.Rect = marrow.rect(bx + 8.0f32, by + 29.0f32, 131.0f32, 110.0f32)
+    let _: marrow.Rect = kit_vanilla.mc_list_well_sdk(th, "fd_rb_well", well)
+
+    let start: u64 = rui.page.to_u64() * GUI_RBOOK_PER_PAGE
+    let hovered_rec: i32 = -1i32
+    let idx: u64 = 0u64
+    while idx < GUI_RBOOK_PER_PAGE && start + idx < mc {
+        let ridx: u32 = matches[start + idx]
+        let can: bool = cookable[start + idx]
+        let col: u64 = idx % 5u64
+        let row: u64 = idx / 5u64
+        let cx: f32 = well.x + 3.0f32 + col.to_f32() * 25.0f32
+        let cy: f32 = well.y + 5.0f32 + row.to_f32() * 25.0f32
+        let cr: marrow.Rect = marrow.rect(cx, cy, 24.0f32, 24.0f32)
+        let bg: u32 = if can { 0x6F9E6FFFu32 } else { 0x9C6B6BFFu32 }
+        let border: u32 = if can { 0x355E35FFu32 } else { 0x5E3535FFu32 }
+        g_fill(cx, cy, 24.0f32, 24.0f32, border)
+        g_fill(cx + 1.0f32, cy + 1.0f32, 22.0f32, 22.0f32, bg)
+        let inter: marrow.Interaction = marrow.Ui.sense("fd_rb_r_${idx}", marrow.UiRole.Button, rb.cooking[ridx.to_u64()].display_name, cr)
+        if inter.hovered {
+            g_fill(cx + 1.0f32, cy + 1.0f32, 22.0f32, 22.0f32, 0xFFFF_FF44u32)
+            hovered_rec = ridx.to_i32()
+        }
+        let rv: marrow.ItemView = FdCatalog.to_item_view(cat, FdStack.new(rb.cooking[ridx.to_u64()].result_hash, rb.cooking[ridx.to_u64()].result_count, 0u32))
+        marrow.Ui.item("fd_rb_ri_${idx}", rv, marrow.rect(cx + 4.0f32, cy + 4.0f32, 16.0f32, 16.0f32))
+        if inter.clicked {
+            act.fill_recipe_idx = ridx.to_i32()
+        }
+        idx += 1u64
+    }
+
+    // Pagination row
+    if kit_vanilla.mc_button_sdk(th, "fd_rb_prev", "<", rui.page > 0u32, marrow.rect(bx + 26.0f32, by + 143.0f32, 18.0f32, 15.0f32)) {
+        if rui.page > 0u32 { rui.page -= 1u32 }
+    }
+    let plbl: str = "${rui.page + 1u32}/${pages}"
+    kit_vanilla.mc_label_sdk(th, "fd_rb_pg", plbl, bx + 64.0f32, by + 146.0f32)
+    if kit_vanilla.mc_button_sdk(th, "fd_rb_next", ">", rui.page + 1u32 < pages, marrow.rect(bx + 103.0f32, by + 143.0f32, 18.0f32, 15.0f32)) {
+        if rui.page + 1u32 < pages { rui.page += 1u32 }
+    }
+
+    if carried_empty {
+        if hovered_tab >= 0i32 {
+            let empty: [str; 0] = []
+            kit_vanilla.mc_tooltip_sdk("fd_rb_tab_tt", tab_names[hovered_tab.to_u64()], empty)
+        } else if g_in_rect(mx, my, fr) {
+            let empty: [str; 0] = []
+            let t: str = if rui.cookable_only { "Showing Cookable" } else { "Showing All" }
+            kit_vanilla.mc_tooltip_sdk("fd_rb_flt_tt", t, empty)
+        } else if hovered_rec >= 0i32 {
+            let ri: u64 = hovered_rec.to_u64()
+            let lines: Vec<str> = Vec.new<str>()
+            let secs: u32 = rb.cooking[ri].cook_time / 20u32
+            lines.push("Cook time: ${secs}s")
+            if rb.cooking[ri].container_hash != 0u64 {
+                let cn: str = FdCatalog.item_name(cat, rb.cooking[ri].container_hash)
+                if !cn.is_empty() {
+                    lines.push("Served on: ${cn}")
+                }
+            }
+            let k: u64 = 0u64
+            while k < rb.cooking[ri].ing_count.to_u64() {
+                let ih: u64 = cooking_ing_first(rb, hovered_rec.to_u32(), k)
+                let iname: str = FdCatalog.item_name(cat, ih)
+                if !iname.is_empty() {
+                    lines.push("- ${iname}")
+                }
+                k += 1u64
+            }
+            kit_vanilla.mc_tooltip_sdk("fd_rb_rec_tt", rb.cooking[ri].display_name, lines.view_of())
+        }
+    }
+}
+
+/// Renders the Cooking Pot screen (plus optional docked Recipe Book) and returns frame actions.
+pub fn render_cooking_pot_screen(
+    pot: CookingPotState,
+    pinv: [FdStack; 36],
+    carried: FdStack,
+    rb: FdRecipeBook,
+    cat: FdCatalog,
+    cfg: FdConfig,
+    mut rui: RecipeBookUi,
+    mx: f32,
+    my: f32,
+) -> GuiFrameAction needs { marrow.Ui } {
+    let (vw0, vh0) = marrow.Ui.viewport()
+    let vw: f32 = if vw0 > 0.0f32 { vw0 } else { 640.0f32 }
+    let vh: f32 = if vh0 > 0.0f32 { vh0 } else { 360.0f32 }
+    let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.light()
+    let act: GuiFrameAction = GuiFrameAction.none()
+    if !cfg.enable_cooking_pot_recipe_book {
+        rui.open = false
+        rui.search_focused = false
+    }
+
+    g_draw_backdrop(vw, vh)
+
+    let narrow: bool = vw < 379.0f32
+    let shift_x: f32 = if rui.open && !narrow { 77.0f32 } else { 0.0f32 }
+    let lx: f32 = std.f32.floor((vw - GUI_PANEL_W) * 0.5f32 + shift_x)
+    let ty: f32 = std.f32.floor((vh - GUI_PANEL_H) * 0.5f32)
+
+    let panel: marrow.Rect = marrow.rect(lx, ty, GUI_PANEL_W, GUI_PANEL_H)
+    marrow.Ui.r#region("fd_pot_excl", panel, true)
+    kit_vanilla.container_panel_sdk(th, "fd_pot_panel", "", panel)
+    kit_vanilla.mc_label_sdk(th, "fd_pot_title", "Cooking Pot", lx + 28.0f32, ty + 6.0f32)
+
+    let hovered_stack: FdStack = FdStack.empty()
+    let hovered_served_on: u64 = 0u64
+
+    // 2x3 ingredient input slots (0..=5)
+    let row: u64 = 0u64
+    while row < 2u64 {
+        let col: u64 = 0u64
+        while col < 3u64 {
+            let si: u64 = row * 3u64 + col
+            let r: marrow.Rect = marrow.rect(lx + 29.0f32 + col.to_f32() * 18.0f32, ty + 16.0f32 + row.to_f32() * 18.0f32, 18.0f32, 18.0f32)
+            let sa: marrow.SlotAction = kit_vanilla.mc_slot_sdk(th, "fd_pot_s${si}", FdCatalog.to_item_view(cat, pot.slots[si]), 0u8, r)
+            let (code, arg) = encode_slot_action(sa)
+            if code != ACT_NONE && act.slot_idx < 0i32 {
+                act.slot_idx = si.to_i32()
+                act.slot_act = code
+                act.slot_arg = arg
+            }
+            if g_in_rect(mx, my, r) && !FdStack.is_empty(pot.slots[si]) {
+                hovered_stack = pot.slots[si]
+            }
+            col += 1u64
+        }
+        row += 1u64
+    }
+
+    // Heat indicator (47, 55, 17x15)
+    let heat_r: marrow.Rect = marrow.rect(lx + 47.0f32, ty + 55.0f32, 17.0f32, 15.0f32)
+    g_draw_heat_icon(heat_r.x, heat_r.y, pot.heated)
+
+    // Progress arrow (89, 25) - clickable for JEI
+    let prog: f32 = if pot.cook_time_total > 0u32 && pot.cook_time > 0u32 {
+        pot.cook_time.to_f32() / pot.cook_time_total.to_f32()
+    } else {
+        0.0f32
+    }
+    if kit_vanilla.mc_progress_arrow_clickable_sdk("fd_pot_arrow", prog, lx + 89.0f32, ty + 25.0f32) {
+        act.open_jei_cooking = true
+    }
+
+    // Meal display slot (6) inside custom recessed pot silhouette
+    let meal_r: marrow.Rect = marrow.rect(lx + 123.0f32, ty + 25.0f32, 18.0f32, 18.0f32)
+    g_draw_pot_meal_frame(meal_r.x, meal_r.y)
+    let _: marrow.SlotAction = marrow.Ui.slot_ex("fd_pot_s6", FdCatalog.to_item_view(cat, pot.slots[POT_SLOT_MEAL]), meal_r, marrow.SLOT_FLAG_NO_FRAME)
+    if g_in_rect(mx, my, meal_r) && !FdStack.is_empty(pot.slots[POT_SLOT_MEAL]) {
+        hovered_stack = pot.slots[POT_SLOT_MEAL]
+        hovered_served_on = if pot.meal_container != 0u64 {
+            pot.meal_container
+        } else {
+            FdCatalog.remainder(cat, hovered_stack.item_hash)
+        }
+    }
+
+    // Container slot (7)
+    let cont_r: marrow.Rect = marrow.rect(lx + 91.0f32, ty + 54.0f32, 18.0f32, 18.0f32)
+    let sa7: marrow.SlotAction = kit_vanilla.mc_slot_sdk(th, "fd_pot_s7", FdCatalog.to_item_view(cat, pot.slots[POT_SLOT_CONTAINER]), 0u8, cont_r)
+    if FdStack.is_empty(pot.slots[POT_SLOT_CONTAINER]) {
+        g_draw_empty_bowl_hint(cont_r.x, cont_r.y)
+    }
+    let (c7, a7) = encode_slot_action(sa7)
+    if c7 != ACT_NONE && act.slot_idx < 0i32 {
+        act.slot_idx = POT_SLOT_CONTAINER.to_i32()
+        act.slot_act = c7
+        act.slot_arg = a7
+    }
+    if g_in_rect(mx, my, cont_r) && !FdStack.is_empty(pot.slots[POT_SLOT_CONTAINER]) {
+        hovered_stack = pot.slots[POT_SLOT_CONTAINER]
+    }
+
+    // Ladle glyph between container and output
+    g_draw_ladle_icon(lx + 111.0f32, ty + 57.0f32)
+
+    // Output slot (8)
+    let out_r: marrow.Rect = marrow.rect(lx + 123.0f32, ty + 54.0f32, 18.0f32, 18.0f32)
+    let sa8: marrow.SlotAction = kit_vanilla.mc_slot_sdk(th, "fd_pot_s8", FdCatalog.to_item_view(cat, pot.slots[POT_SLOT_OUTPUT]), 0u8, out_r)
+    let (c8, a8) = encode_slot_action(sa8)
+    if c8 != ACT_NONE && act.slot_idx < 0i32 {
+        act.slot_idx = POT_SLOT_OUTPUT.to_i32()
+        act.slot_act = c8
+        act.slot_arg = a8
+    }
+    if g_in_rect(mx, my, out_r) && !FdStack.is_empty(pot.slots[POT_SLOT_OUTPUT]) {
+        hovered_stack = pot.slots[POT_SLOT_OUTPUT]
+    }
+
+    // Recipe Book toggle button
+    let rb_btn: marrow.Rect = marrow.rect(lx + 5.0f32, ty + 34.0f32, 20.0f32, 18.0f32)
+    if cfg.enable_cooking_pot_recipe_book {
+        if kit_vanilla.mc_button_sdk(th, "fd_pot_rbook_btn", "", true, rb_btn) {
+            rui.open = !rui.open
+            if !rui.open {
+                rui.search_focused = false
+                marrow.Ui.set_focus(0u64)
+            }
+        }
+        g_draw_book_icon(rb_btn.x, rb_btn.y)
+    }
+
+    // Player 36-slot inventory
+    g_render_player_inv(th, cat, lx, ty, POT_TOTAL_SLOTS, pinv, mx, my, mut act, mut hovered_stack)
+
+    // Docked Recipe Book drawer
+    let carried_empty: bool = FdStack.is_empty(carried)
+    if rui.open {
+        let bx: f32 = if narrow { std.f32.floor((vw - GUI_RBOOK_W) * 0.5f32) } else { lx - GUI_RBOOK_W - 2.0f32 }
+        g_render_recipe_book(th, bx, ty, pot, pinv, rb, cat, mut rui, mx, my, carried_empty, mut act)
+    } else {
+        rui.search_focused = false
+    }
+
+    // Tooltips (only when cursor is empty)
+    if carried_empty {
+        if !FdStack.is_empty(hovered_stack) {
+            g_emit_item_tooltip("fd_pot_tt", cat, cfg, hovered_stack, hovered_served_on)
+        } else if g_in_rect(mx, my, heat_r) {
+            let empty: [str; 0] = []
+            let msg: str = if pot.heated { "Heated" } else { "Needs heat from below" }
+            kit_vanilla.mc_tooltip_sdk("fd_pot_heat_tt", msg, empty)
+        } else if cfg.enable_cooking_pot_recipe_book && g_in_rect(mx, my, rb_btn) {
+            let empty: [str; 0] = []
+            kit_vanilla.mc_tooltip_sdk("fd_pot_rb_tt", "Recipe Book", empty)
+        }
+    }
+
+    g_render_carried(cat, carried, mx, my)
+    act
+}
+
+/// Renders the 27-slot Cabinet or Basket screen and returns frame actions.
+pub fn render_container27_screen(
+    c: Container27State,
+    pinv: [FdStack; 36],
+    carried: FdStack,
+    cat: FdCatalog,
+    cfg: FdConfig,
+    mx: f32,
+    my: f32,
+) -> GuiFrameAction needs { marrow.Ui } {
+    let (vw0, vh0) = marrow.Ui.viewport()
+    let vw: f32 = if vw0 > 0.0f32 { vw0 } else { 640.0f32 }
+    let vh: f32 = if vh0 > 0.0f32 { vh0 } else { 360.0f32 }
+    let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.light()
+    let act: GuiFrameAction = GuiFrameAction.none()
+
+    g_draw_backdrop(vw, vh)
+
+    let lx: f32 = std.f32.floor((vw - GUI_PANEL_W) * 0.5f32)
+    let ty: f32 = std.f32.floor((vh - GUI_PANEL_H) * 0.5f32)
+    let panel: marrow.Rect = marrow.rect(lx, ty, GUI_PANEL_W, GUI_PANEL_H)
+    marrow.Ui.r#region("fd_c27_excl", panel, true)
+    let title: str = if c.kind == C27_BASKET { "Basket" } else { "Cabinet" }
+    kit_vanilla.container_panel_sdk(th, "fd_c27_panel", title, panel)
+
+    let hovered_stack: FdStack = FdStack.empty()
+    let row: u64 = 0u64
+    while row < 3u64 {
+        let col: u64 = 0u64
+        while col < 9u64 {
+            let si: u64 = row * 9u64 + col
+            let r: marrow.Rect = marrow.rect(lx + 7.0f32 + col.to_f32() * 18.0f32, ty + 17.0f32 + row.to_f32() * 18.0f32, 18.0f32, 18.0f32)
+            let sa: marrow.SlotAction = kit_vanilla.mc_slot_sdk(th, "fd_c27_s${si}", FdCatalog.to_item_view(cat, c.slots[si]), 0u8, r)
+            let (code, arg) = encode_slot_action(sa)
+            if code != ACT_NONE && act.slot_idx < 0i32 {
+                act.slot_idx = si.to_i32()
+                act.slot_act = code
+                act.slot_arg = arg
+            }
+            if g_in_rect(mx, my, r) && !FdStack.is_empty(c.slots[si]) {
+                hovered_stack = c.slots[si]
+            }
+            col += 1u64
+        }
+        row += 1u64
+    }
+
+    g_render_player_inv(th, cat, lx, ty, C27_SLOTS, pinv, mx, my, mut act, mut hovered_stack)
+
+    if FdStack.is_empty(carried) && !FdStack.is_empty(hovered_stack) {
+        g_emit_item_tooltip("fd_c27_tt", cat, cfg, hovered_stack, 0u64)
+    }
+
+    g_render_carried(cat, carried, mx, my)
+    act
+}
+
+/// Draws clean-room gilded Nourishment hunger-bar and soft-blue Comfort health-bar overlays
+/// when the player is in Survival/Adventure with no GUI screen open.
+pub fn render_effect_hud_overlays(
+    vitals: marrow.PlayerVitals,
+    has_nourishment: bool,
+    has_comfort: bool,
+    cfg: FdConfig,
+) needs { marrow.Ui } {
+    if vitals.game_mode != marrow.GAME_MODE_SURVIVAL && vitals.game_mode != marrow.GAME_MODE_ADVENTURE {
+        return
+    }
+    let (vw, vh) = marrow.Ui.viewport()
+    if !(vw > 200.0f32) || !(vh > 80.0f32) {
+        return
+    }
+    let cx: f32 = std.f32.floor(vw * 0.5f32)
+    let top: f32 = std.f32.floor(vh - 39.0f32)
+
+    if has_nourishment && cfg.enable_nourishment_hunger_overlay {
+        let right: f32 = cx + 91.0f32
+        let gold: u32 = 0xF3B3_00CCu32
+        let shine: u32 = 0xFFF0_99DDu32
+        let i: u32 = 0u32
+        while i < 10u32 {
+            let x: f32 = right - i.to_f32() * 8.0f32 - 9.0f32
+            let idx: u32 = i * 2u32 + 1u32
+            if idx <= vitals.food {
+                // Crisp gilded outline pip over each filled/half hunger shank.
+                g_fill(x + 1.0f32, top + 1.0f32, 7.0f32, 1.0f32, gold)
+                g_fill(x + 1.0f32, top + 7.0f32, 7.0f32, 1.0f32, gold)
+                g_fill(x + 2.0f32, top + 2.0f32, 2.0f32, 1.0f32, shine)
+            }
+            i += 1u32
+        }
+    }
+
+    if has_comfort && cfg.enable_comfort_health_overlay && !(vitals.saturation > 0.0f32) {
+        let left: f32 = cx - 91.0f32
+        let frost: u32 = 0xB8E6_F2AAu32
+        let hp_i: u32 = if vitals.health > 0.0f32 { std.f32.ceil(vitals.health).to_u32() } else { 0u32 }
+        let i: u32 = 0u32
+        while i < 10u32 {
+            let x: f32 = left + i.to_f32() * 8.0f32
+            let idx: u32 = i * 2u32 + 1u32
+            if idx <= hp_i {
+                g_fill(x + 1.0f32, top + 1.0f32, 7.0f32, 1.0f32, frost)
+                g_fill(x + 2.0f32, top + 6.0f32, 5.0f32, 1.0f32, frost)
+            }
+            i += 1u32
+        }
+    }
+}

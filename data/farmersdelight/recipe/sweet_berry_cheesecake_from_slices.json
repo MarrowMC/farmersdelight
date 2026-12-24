@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "group": "fd_sweet_berry_cheesecake",
+  "pattern": [
+    "##",
+    "##"
+  ],
+  "key": {
+    "#": "farmersdelight:sweet_berry_cheesecake_slice"
+  },
+  "result": {
+    "id": "farmersdelight:sweet_berry_cheesecake"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "group": "fd_rope",
+  "ingredients": [
+    "farmersdelight:safety_net"
+  ],
+  "result": {
+    "id": "farmersdelight:rope",
+    "count": 4
+  }
+}

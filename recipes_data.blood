@@ -1,0 +1,1338 @@
+namespace farmersdelight
+
+// Compiled flat-CSR recipe tables for all 28 Cooking Pot recipes, all 105
+// Cutting Board recipes (72 cutting + 33 salvaging), and all 16 Campfire
+// cooking recipes (9 vanilla 26.4.1 + 7 Farmer's Delight), plus `MRC2`
+// export for JEI and pure evaluators for `dough` and `food_serving`.
+//
+// All hot-path matchers perform zero heap allocations.
+
+/// Total upstream Cooking Pot recipes.
+pub const FD_COOKING_RECIPE_COUNT: u32 = 28u32
+/// Total upstream Cutting Board recipes (72 cutting + 33 salvaging).
+pub const FD_CUTTING_RECIPE_COUNT: u32 = 105u32
+/// Total Campfire cooking recipes (9 vanilla + 7 Farmer's Delight).
+pub const FD_CAMPFIRE_RECIPE_COUNT: u32 = 16u32
+/// Total recipes emitted into `SECT_RECIPE_GRAPH` (`MRC2`): cooking + cutting + campfire + decomposition.
+pub const FD_MRCP_RECIPE_COUNT: u32 = 150u32
+
+/// Span into `FdRecipeBook.item_pool` listing every accepted item hash for one ingredient slot.
+@derive(Copy, Eq)
+pub struct IngSpan {
+    /// Start offset in `item_pool`.
+    pub off: u32
+    /// Number of accepted item hashes.
+    pub len: u32
+}
+
+/// One compiled Cooking Pot recipe (shapeless, 1..=6 ingredients).
+pub struct CookingRecipe {
+    /// Registry path (for example `"beef_stew"`).
+    pub id: str
+    /// Display name for the built-in Recipe Book.
+    pub display_name: str
+    /// Recipe book tab (`TAB_MEALS`, `TAB_DRINKS`, or `TAB_MISC`).
+    pub tab: u8
+    /// Number of required ingredients (`1..=6`).
+    pub ing_count: u8
+    /// Ingredient spans (first `ing_count` entries active).
+    pub ings: [IngSpan; 6]
+    /// Result item canonical hash.
+    pub result_hash: u64
+    /// Result count per cook cycle.
+    pub result_count: i32
+    /// Required serving container hash (`0` when served without a container).
+    pub container_hash: u64
+    /// Cooking duration in ticks.
+    pub cook_time: u32
+    /// Experience granted per cook cycle, scaled by 1000.
+    pub xp_x1000: u32
+}
+
+/// One probabilistic output of a Cutting Board recipe.
+@derive(Copy, Eq)
+pub struct ChanceOut {
+    /// Output item canonical hash (`0` when unused).
+    pub item_hash: u64
+    /// Output item count.
+    pub count: i32
+    /// Base drop chance in basis points (`1..=10000`).
+    pub chance_bps: u16
+}
+
+/// One compiled Cutting Board recipe (1 input span + tool category -> 1..=4 outputs).
+pub struct CuttingRecipe {
+    /// Registry path (for example `"cutting/oak_log"`).
+    pub id: str
+    /// Accepted input item hashes in `item_pool`.
+    pub input: IngSpan
+    /// Required `TOOL_*` category.
+    pub tool_kind: u8
+    /// Sound event canonical hash played when cutting succeeds.
+    pub sound_hash: u64
+    /// Number of active entries in `outs` (`1..=4`).
+    pub out_count: u8
+    /// Output entries (first `out_count` active).
+    pub outs: [ChanceOut; 4]
+}
+
+/// One compiled Campfire cooking recipe (used by Stove and Skillet).
+@derive(Copy, Eq)
+pub struct CampfireRecipe {
+    /// Input item canonical hash.
+    pub input_hash: u64
+    /// Output item canonical hash.
+    pub result_hash: u64
+    /// Base campfire cooking duration in ticks (`600`).
+    pub cook_time: u32
+    /// Experience scaled by 1000.
+    pub xp_x1000: u32
+}
+
+/// Immutable flat-CSR recipe catalog built once at initialization.
+pub struct FdRecipeBook {
+    /// Shared pool of accepted canonical item hashes.
+    pub item_pool: Vec<u64>
+    /// All 28 Cooking Pot recipes.
+    pub cooking: Vec<CookingRecipe>
+    /// All 105 Cutting Board recipes.
+    pub cutting: Vec<CuttingRecipe>
+    /// All 16 Campfire cooking recipes.
+    pub campfire: Vec<CampfireRecipe>
+}
+
+priv fn rb_empty_span() -> IngSpan {
+    IngSpan { off: 0u32, len: 0u32 }
+}
+
+priv fn rb_empty_out() -> ChanceOut {
+    ChanceOut { item_hash: 0u64, count: 0i32, chance_bps: 0u16 }
+}
+
+priv fn rb_push_span(mut pool: Vec<u64>, ids: [str]) -> IngSpan {
+    let off: u32 = pool.len().to_u32()
+    let i: u64 = 0u64
+    while i < ids.len() {
+        pool.push(content.id_hash_full(ids[i]))
+        i += 1u64
+    }
+    IngSpan { off, len: ids.len().to_u32() }
+}
+
+priv fn rb_push_cut(
+    mut rb: FdRecipeBook,
+    id: str,
+    inputs: [str],
+    tool_kind: u8,
+    sound: str,
+    o0: ChanceOut,
+    o1: ChanceOut,
+    o2: ChanceOut,
+    out_count: u8,
+) {
+    let span: IngSpan = rb_push_span(mut rb.item_pool, inputs)
+    rb.cutting.push(CuttingRecipe {
+        id: id.clone()
+        input: span
+        tool_kind
+        sound_hash: content.id_hash_full(sound)
+        out_count
+        outs: [o0, o1, o2, rb_empty_out()]
+    })
+}
+
+priv fn rb_out(id: str, count: i32, bps: u16) -> ChanceOut {
+    ChanceOut { item_hash: content.id_hash_full(id), count, chance_bps: bps }
+}
+
+priv fn rb_span_has(pool: [u64], span: IngSpan, hash: u64) -> bool {
+    let lo: u64 = span.off.to_u64()
+    let hi: u64 = lo + span.len.to_u64()
+    let i: u64 = lo
+    while i < hi {
+        if pool[i] == hash {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn rb_init_cooking(mut rb: FdRecipeBook) {
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:apple"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:apple"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:sugar"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        rb.cooking.push(CookingRecipe { id: "apple_cider".clone(), display_name: "Apple Cider".clone(), tab: TAB_DRINKS, ing_count: 3u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:apple_cider"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:glass_bottle"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 2] = ["minecraft:cod", "farmersdelight:cod_slice"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:potato"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 3] = ["minecraft:egg", "minecraft:blue_egg", "minecraft:brown_egg"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 1] = ["farmersdelight:tomato"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "baked_cod_stew".clone(), display_name: "Baked Cod Stew".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:baked_cod_stew"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 2] = ["minecraft:beef", "farmersdelight:minced_beef"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:carrot"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:potato"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        rb.cooking.push(CookingRecipe { id: "beef_stew".clone(), display_name: "Beef Stew".clone(), tab: TAB_MEALS, ing_count: 3u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:beef_stew"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:beetroot"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:beetroot"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:beetroot"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        rb.cooking.push(CookingRecipe { id: "beetroot_soup".clone(), display_name: "Beetroot Soup".clone(), tab: TAB_MEALS, ing_count: 3u8, ings: sp, result_hash: content.id_hash_full("minecraft:beetroot_soup"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:bone"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 5] = ["minecraft:glow_berries", "minecraft:brown_mushroom", "minecraft:red_mushroom", "minecraft:hanging_roots", "minecraft:glow_lichen"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        rb.cooking.push(CookingRecipe { id: "bone_broth".clone(), display_name: "Bone Broth".clone(), tab: TAB_MEALS, ing_count: 2u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:bone_broth"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 350u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 2] = ["farmersdelight:cabbage", "farmersdelight:cabbage_leaf"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 20] = ["minecraft:chicken", "farmersdelight:chicken_cuts", "minecraft:porkchop", "farmersdelight:bacon", "minecraft:beef", "farmersdelight:minced_beef", "minecraft:mutton", "farmersdelight:mutton_chops", "minecraft:rabbit", "minecraft:cod", "farmersdelight:cod_slice", "minecraft:salmon", "farmersdelight:salmon_slice", "farmersdelight:onion", "farmersdelight:tomato", "minecraft:carrot", "minecraft:potato", "minecraft:beetroot", "minecraft:brown_mushroom", "minecraft:red_mushroom"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        rb.cooking.push(CookingRecipe { id: "cabbage_rolls".clone(), display_name: "Cabbage Rolls".clone(), tab: TAB_MISC, ing_count: 2u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:cabbage_rolls"), result_count: 1i32, container_hash: 0u64, cook_time: 100u32, xp_x1000: 350u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 2] = ["minecraft:chicken", "farmersdelight:chicken_cuts"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:carrot"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 2] = ["farmersdelight:cabbage", "farmersdelight:cabbage_leaf"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 5] = ["farmersdelight:onion", "farmersdelight:tomato", "minecraft:carrot", "minecraft:potato", "minecraft:beetroot"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "chicken_soup".clone(), display_name: "Chicken Soup".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:chicken_soup"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:rice"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        rb.cooking.push(CookingRecipe { id: "cooked_rice".clone(), display_name: "Cooked Rice".clone(), tab: TAB_MISC, ing_count: 1u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:cooked_rice"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 100u32, xp_x1000: 350u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:rotten_flesh"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:bone_meal"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 9] = ["minecraft:chicken", "farmersdelight:chicken_cuts", "minecraft:porkchop", "farmersdelight:bacon", "minecraft:beef", "farmersdelight:minced_beef", "minecraft:mutton", "farmersdelight:mutton_chops", "minecraft:rabbit"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 1] = ["farmersdelight:rice"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "dog_food".clone(), display_name: "Dog Food".clone(), tab: TAB_MISC, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:dog_food"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:wheat_dough"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 2] = ["farmersdelight:cabbage", "farmersdelight:cabbage_leaf"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["farmersdelight:onion"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 7] = ["minecraft:chicken", "farmersdelight:chicken_cuts", "minecraft:porkchop", "farmersdelight:bacon", "minecraft:beef", "farmersdelight:minced_beef", "minecraft:brown_mushroom"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "dumplings".clone(), display_name: "Dumplings".clone(), tab: TAB_MISC, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:dumplings"), result_count: 2i32, container_hash: 0u64, cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 4] = ["minecraft:cod", "farmersdelight:cod_slice", "minecraft:salmon", "farmersdelight:salmon_slice"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["farmersdelight:tomato_sauce"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["farmersdelight:onion"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        rb.cooking.push(CookingRecipe { id: "fish_stew".clone(), display_name: "Fish Stew".clone(), tab: TAB_MEALS, ing_count: 3u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:fish_stew"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:rice"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 3] = ["minecraft:egg", "minecraft:blue_egg", "minecraft:brown_egg"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:carrot"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 1] = ["farmersdelight:onion"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "fried_rice".clone(), display_name: "Fried Rice".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:fried_rice"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:glow_berries"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 2] = ["farmersdelight:milk_bottle", "minecraft:milk_bucket"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 3] = ["minecraft:egg", "minecraft:blue_egg", "minecraft:brown_egg"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 1] = ["minecraft:sugar"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "glow_berry_custard".clone(), display_name: "Glow Berry Custard".clone(), tab: TAB_MISC, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:glow_berry_custard"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:glass_bottle"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 2] = ["farmersdelight:milk_bottle", "minecraft:milk_bucket"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:sugar"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:cocoa_beans"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 1] = ["minecraft:cocoa_beans"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "hot_cocoa".clone(), display_name: "Hot Cocoa".clone(), tab: TAB_DRINKS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:hot_cocoa"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:glass_bottle"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:brown_mushroom"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:red_mushroom"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["farmersdelight:rice"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 2] = ["minecraft:carrot", "minecraft:potato"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "mushroom_rice".clone(), display_name: "Mushroom Rice".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:mushroom_rice"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:brown_mushroom"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:red_mushroom"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        rb.cooking.push(CookingRecipe { id: "mushroom_stew".clone(), display_name: "Mushroom Stew".clone(), tab: TAB_MEALS, ing_count: 2u8, ings: sp, result_hash: content.id_hash_full("minecraft:mushroom_stew"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:raw_pasta"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 3] = ["minecraft:egg", "minecraft:blue_egg", "minecraft:brown_egg"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:dried_kelp"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 2] = ["minecraft:porkchop", "farmersdelight:bacon"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "noodle_soup".clone(), display_name: "Noodle Soup".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:noodle_soup"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:onion"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["farmersdelight:onion"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:bread"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 2] = ["farmersdelight:milk_bottle", "minecraft:milk_bucket"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "onion_soup".clone(), display_name: "Onion Soup".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:onion_soup"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:minced_beef"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["farmersdelight:raw_pasta"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["farmersdelight:tomato_sauce"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        rb.cooking.push(CookingRecipe { id: "pasta_with_meatballs".clone(), display_name: "Pasta with Meatballs".clone(), tab: TAB_MEALS, ing_count: 3u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:pasta_with_meatballs"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 2] = ["minecraft:mutton", "farmersdelight:mutton_chops"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["farmersdelight:raw_pasta"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["farmersdelight:tomato_sauce"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        rb.cooking.push(CookingRecipe { id: "pasta_with_mutton_chop".clone(), display_name: "Pasta with Mutton Chop".clone(), tab: TAB_MEALS, ing_count: 3u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:pasta_with_mutton_chop"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:pumpkin_slice"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 2] = ["farmersdelight:cabbage", "farmersdelight:cabbage_leaf"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 2] = ["minecraft:porkchop", "farmersdelight:bacon"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 2] = ["farmersdelight:milk_bottle", "minecraft:milk_bucket"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "pumpkin_soup".clone(), display_name: "Pumpkin Soup".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:pumpkin_soup"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:potato"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:rabbit"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:carrot"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 2] = ["minecraft:brown_mushroom", "minecraft:red_mushroom"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "rabbit_stew".clone(), display_name: "Rabbit Stew".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("minecraft:rabbit_stew"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:tomato"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["farmersdelight:onion"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:beetroot"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 5] = ["farmersdelight:onion", "farmersdelight:tomato", "minecraft:carrot", "minecraft:potato", "minecraft:beetroot"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "ratatouille".clone(), display_name: "Ratatouille".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:ratatouille"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 4] = ["minecraft:cod", "farmersdelight:cod_slice", "minecraft:salmon", "farmersdelight:salmon_slice"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["farmersdelight:raw_pasta"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["farmersdelight:tomato"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 1] = ["minecraft:ink_sac"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "squid_ink_pasta".clone(), display_name: "Squid Ink Pasta".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:squid_ink_pasta"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:rice"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["farmersdelight:onion"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:brown_mushroom"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 1] = ["minecraft:potato"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        let a4: [str; 2] = ["minecraft:sweet_berries", "minecraft:glow_berries"]
+        sp[4u64] = rb_push_span(mut rb.item_pool, a4)
+        let a5: [str; 5] = ["farmersdelight:onion", "farmersdelight:tomato", "minecraft:carrot", "minecraft:potato", "minecraft:beetroot"]
+        sp[5u64] = rb_push_span(mut rb.item_pool, a5)
+        rb.cooking.push(CookingRecipe { id: "stuffed_pumpkin_block".clone(), display_name: "Stuffed Pumpkin".clone(), tab: TAB_MEALS, ing_count: 6u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:stuffed_pumpkin_block"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:pumpkin"), cook_time: 400u32, xp_x1000: 2000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["farmersdelight:tomato"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["farmersdelight:tomato"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        rb.cooking.push(CookingRecipe { id: "tomato_sauce".clone(), display_name: "Tomato Sauce".clone(), tab: TAB_MISC, ing_count: 2u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:tomato_sauce"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 100u32, xp_x1000: 350u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:carrot"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 2] = ["minecraft:brown_mushroom", "minecraft:red_mushroom"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["farmersdelight:raw_pasta"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 2] = ["farmersdelight:cabbage", "farmersdelight:cabbage_leaf"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        let a4: [str; 5] = ["farmersdelight:onion", "farmersdelight:tomato", "minecraft:carrot", "minecraft:potato", "minecraft:beetroot"]
+        sp[4u64] = rb_push_span(mut rb.item_pool, a4)
+        rb.cooking.push(CookingRecipe { id: "vegetable_noodles".clone(), display_name: "Vegetable Noodles".clone(), tab: TAB_MEALS, ing_count: 5u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:vegetable_noodles"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+    {
+        let sp: [IngSpan; 6] = [rb_empty_span(); 6]
+        let a0: [str; 1] = ["minecraft:carrot"]
+        sp[0u64] = rb_push_span(mut rb.item_pool, a0)
+        let a1: [str; 1] = ["minecraft:potato"]
+        sp[1u64] = rb_push_span(mut rb.item_pool, a1)
+        let a2: [str; 1] = ["minecraft:beetroot"]
+        sp[2u64] = rb_push_span(mut rb.item_pool, a2)
+        let a3: [str; 2] = ["farmersdelight:cabbage", "farmersdelight:cabbage_leaf"]
+        sp[3u64] = rb_push_span(mut rb.item_pool, a3)
+        rb.cooking.push(CookingRecipe { id: "vegetable_soup".clone(), display_name: "Vegetable Soup".clone(), tab: TAB_MEALS, ing_count: 4u8, ings: sp, result_hash: content.id_hash_full("farmersdelight:vegetable_soup"), result_count: 1i32, container_hash: content.id_hash_full("minecraft:bowl"), cook_time: 200u32, xp_x1000: 1000u32 })
+    }
+}
+
+priv fn rb_init_cutting_a(mut rb: FdRecipeBook) {
+    {
+        let inp: [str; 1] = ["minecraft:acacia_log"]
+        rb_push_cut(mut rb, "cutting/acacia_log", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_acacia_log", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:acacia_wood"]
+        rb_push_cut(mut rb, "cutting/acacia_wood", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_acacia_wood", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:allium"]
+        rb_push_cut(mut rb, "cutting/allium", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:magenta_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:apple_pie"]
+        rb_push_cut(mut rb, "cutting/apple_pie", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:apple_pie_slice", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:azure_bluet"]
+        rb_push_cut(mut rb, "cutting/azure_bluet", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:light_gray_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:bamboo_basket"]
+        rb_push_cut(mut rb, "cutting/bamboo_basket", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("farmersdelight:canvas", 1i32, 10000u16), rb_out("minecraft:bamboo", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:bamboo_block"]
+        rb_push_cut(mut rb, "cutting/bamboo_block", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_bamboo_block", 1i32, 10000u16), rb_out("farmersdelight:straw", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:beef"]
+        rb_push_cut(mut rb, "cutting/beef", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:minced_beef", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:birch_log"]
+        rb_push_cut(mut rb, "cutting/birch_log", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_birch_log", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:birch_wood"]
+        rb_push_cut(mut rb, "cutting/birch_wood", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_birch_wood", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:blue_orchid"]
+        rb_push_cut(mut rb, "cutting/blue_orchid", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:light_blue_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:brown_mushroom_colony"]
+        rb_push_cut(mut rb, "cutting/brown_mushroom_colony", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:brown_mushroom", 5i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:cabbage"]
+        rb_push_cut(mut rb, "cutting/cabbage", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:cabbage_leaf", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cake"]
+        rb_push_cut(mut rb, "cutting/cake", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:cake_slice", 7i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cherry_log"]
+        rb_push_cut(mut rb, "cutting/cherry_log", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_cherry_log", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cherry_wood"]
+        rb_push_cut(mut rb, "cutting/cherry_wood", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_cherry_wood", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:chicken"]
+        rb_push_cut(mut rb, "cutting/chicken", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:chicken_cuts", 2i32, 10000u16), rb_out("minecraft:bone_meal", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:chocolate_pie"]
+        rb_push_cut(mut rb, "cutting/chocolate_pie", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:chocolate_pie_slice", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:clay"]
+        rb_push_cut(mut rb, "cutting/clay", inp, TOOL_SHOVEL, "minecraft:block.wood.break", rb_out("minecraft:clay_ball", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cod"]
+        rb_push_cut(mut rb, "cutting/cod", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:cod_slice", 2i32, 10000u16), rb_out("minecraft:bone_meal", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cooked_chicken"]
+        rb_push_cut(mut rb, "cutting/cooked_chicken", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:cooked_chicken_cuts", 2i32, 10000u16), rb_out("minecraft:bone_meal", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cooked_cod"]
+        rb_push_cut(mut rb, "cutting/cooked_cod", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:cooked_cod_slice", 2i32, 10000u16), rb_out("minecraft:bone_meal", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cooked_mutton"]
+        rb_push_cut(mut rb, "cutting/cooked_mutton", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:cooked_mutton_chops", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cooked_salmon"]
+        rb_push_cut(mut rb, "cutting/cooked_salmon", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:cooked_salmon_slice", 2i32, 10000u16), rb_out("minecraft:bone_meal", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cornflower"]
+        rb_push_cut(mut rb, "cutting/cornflower", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:blue_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:crimson_hyphae"]
+        rb_push_cut(mut rb, "cutting/crimson_hyphae", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_crimson_hyphae", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:crimson_stem"]
+        rb_push_cut(mut rb, "cutting/crimson_stem", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_crimson_stem", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:dandelion"]
+        rb_push_cut(mut rb, "cutting/dandelion", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:yellow_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:dark_oak_log"]
+        rb_push_cut(mut rb, "cutting/dark_oak_log", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_dark_oak_log", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:dark_oak_wood"]
+        rb_push_cut(mut rb, "cutting/dark_oak_wood", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_dark_oak_wood", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:gravel"]
+        rb_push_cut(mut rb, "cutting/gravel", inp, TOOL_SHOVEL, "minecraft:block.wood.break", rb_out("minecraft:gravel", 1i32, 10000u16), rb_out("minecraft:flint", 1i32, 1000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:ham"]
+        rb_push_cut(mut rb, "cutting/ham", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:porkchop", 2i32, 10000u16), rb_out("minecraft:bone", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:ink_sac"]
+        rb_push_cut(mut rb, "cutting/ink_sac", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:black_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:jungle_log"]
+        rb_push_cut(mut rb, "cutting/jungle_log", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_jungle_log", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:jungle_wood"]
+        rb_push_cut(mut rb, "cutting/jungle_wood", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_jungle_wood", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:kelp_roll"]
+        rb_push_cut(mut rb, "cutting/kelp_roll", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:kelp_roll_slice", 3i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:lily_of_the_valley"]
+        rb_push_cut(mut rb, "cutting/lily_of_the_valley", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:white_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:mangrove_log"]
+        rb_push_cut(mut rb, "cutting/mangrove_log", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_mangrove_log", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:mangrove_wood"]
+        rb_push_cut(mut rb, "cutting/mangrove_wood", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_mangrove_wood", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:melon"]
+        rb_push_cut(mut rb, "cutting/melon", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:melon_slice", 9i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:mutton"]
+        rb_push_cut(mut rb, "cutting/mutton", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:mutton_chops", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:oak_log"]
+        rb_push_cut(mut rb, "cutting/oak_log", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_oak_log", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:oak_wood"]
+        rb_push_cut(mut rb, "cutting/oak_wood", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_oak_wood", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:orange_tulip"]
+        rb_push_cut(mut rb, "cutting/orange_tulip", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:orange_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:oxeye_daisy"]
+        rb_push_cut(mut rb, "cutting/oxeye_daisy", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:light_gray_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:pink_tulip"]
+        rb_push_cut(mut rb, "cutting/pink_tulip", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:pink_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:poppy"]
+        rb_push_cut(mut rb, "cutting/poppy", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:red_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:porkchop"]
+        rb_push_cut(mut rb, "cutting/porkchop", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:bacon", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:pumpkin"]
+        rb_push_cut(mut rb, "cutting/pumpkin", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:pumpkin_slice", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:pumpkin_pie"]
+        rb_push_cut(mut rb, "cutting/pumpkin_pie", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:pumpkin_pie_slice", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:red_mushroom_colony"]
+        rb_push_cut(mut rb, "cutting/red_mushroom_colony", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:red_mushroom", 5i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:red_tulip"]
+        rb_push_cut(mut rb, "cutting/red_tulip", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:red_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:rice_panicle"]
+        rb_push_cut(mut rb, "cutting/rice_panicle", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:rice", 1i32, 10000u16), rb_out("farmersdelight:straw", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:salmon"]
+        rb_push_cut(mut rb, "cutting/salmon", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:salmon_slice", 2i32, 10000u16), rb_out("minecraft:bone_meal", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:smoked_ham"]
+        rb_push_cut(mut rb, "cutting/smoked_ham", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:cooked_porkchop", 2i32, 10000u16), rb_out("minecraft:bone", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+}
+
+priv fn rb_init_cutting_b(mut rb: FdRecipeBook) {
+    {
+        let inp: [str; 1] = ["minecraft:spruce_log"]
+        rb_push_cut(mut rb, "cutting/spruce_log", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_spruce_log", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:spruce_wood"]
+        rb_push_cut(mut rb, "cutting/spruce_wood", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_spruce_wood", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:sweet_berry_cheesecake"]
+        rb_push_cut(mut rb, "cutting/sweet_berry_cheesecake", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:sweet_berry_cheesecake_slice", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:wheat_dough"]
+        rb_push_cut(mut rb, "cutting/tag_dough", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:raw_pasta", 1i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:torchflower"]
+        rb_push_cut(mut rb, "cutting/torchflower", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:orange_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:warped_hyphae"]
+        rb_push_cut(mut rb, "cutting/warped_hyphae", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_warped_hyphae", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:warped_stem"]
+        rb_push_cut(mut rb, "cutting/warped_stem", inp, TOOL_AXE, "minecraft:item.axe.strip", rb_out("minecraft:stripped_warped_stem", 1i32, 10000u16), rb_out("farmersdelight:tree_bark", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:white_tulip"]
+        rb_push_cut(mut rb, "cutting/white_tulip", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:light_gray_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:wild_beetroots"]
+        rb_push_cut(mut rb, "cutting/wild_beetroots", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:beetroot_seeds", 1i32, 10000u16), rb_out("minecraft:red_dye", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:wild_cabbages"]
+        rb_push_cut(mut rb, "cutting/wild_cabbages", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:cabbage_seeds", 1i32, 10000u16), rb_out("minecraft:yellow_dye", 2i32, 5000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:wild_carrots"]
+        rb_push_cut(mut rb, "cutting/wild_carrots", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:carrot", 1i32, 10000u16), rb_out("minecraft:light_gray_dye", 2i32, 5000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:wild_onions"]
+        rb_push_cut(mut rb, "cutting/wild_onions", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:onion", 1i32, 10000u16), rb_out("minecraft:magenta_dye", 2i32, 10000u16), rb_out("minecraft:lime_dye", 1i32, 1000u16), 3u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:wild_potatoes"]
+        rb_push_cut(mut rb, "cutting/wild_potatoes", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:potato", 1i32, 10000u16), rb_out("minecraft:purple_dye", 2i32, 5000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:wild_rice"]
+        rb_push_cut(mut rb, "cutting/wild_rice", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:rice", 1i32, 10000u16), rb_out("farmersdelight:straw", 1i32, 5000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:wild_tomatoes"]
+        rb_push_cut(mut rb, "cutting/wild_tomatoes", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("farmersdelight:tomato_seeds", 1i32, 10000u16), rb_out("farmersdelight:tomato", 1i32, 2000u16), rb_out("minecraft:green_dye", 1i32, 1000u16), 3u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:wither_rose"]
+        rb_push_cut(mut rb, "cutting/wither_rose", inp, TOOL_KNIFE, "farmersdelight:block.cutting_board.knife_cut", rb_out("minecraft:black_dye", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["farmersdelight:wooden_basket"]
+        rb_push_cut(mut rb, "cutting/wooden_basket", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("farmersdelight:canvas", 1i32, 10000u16), rb_out("minecraft:stick", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:acacia_chest_boat"]
+        rb_push_cut(mut rb, "salvaging/acacia_chest_boat", inp, TOOL_HOE, "minecraft:block.wood.break", rb_out("minecraft:acacia_boat", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 10] = ["minecraft:acacia_door", "minecraft:acacia_trapdoor", "minecraft:acacia_sign", "minecraft:acacia_hanging_sign", "minecraft:acacia_fence", "minecraft:acacia_fence_gate", "minecraft:acacia_pressure_plate", "minecraft:acacia_button", "minecraft:acacia_boat", "farmersdelight:acacia_cabinet"]
+        rb_push_cut(mut rb, "salvaging/acacia_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:acacia_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:amethyst_block"]
+        rb_push_cut(mut rb, "salvaging/amethyst_block", inp, TOOL_PICKAXE, "minecraft:block.wood.break", rb_out("minecraft:amethyst_shard", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:bamboo_chest_raft"]
+        rb_push_cut(mut rb, "salvaging/bamboo_chest_raft", inp, TOOL_HOE, "minecraft:block.wood.break", rb_out("minecraft:bamboo_raft", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 10] = ["minecraft:bamboo_door", "minecraft:bamboo_trapdoor", "minecraft:bamboo_sign", "minecraft:bamboo_hanging_sign", "minecraft:bamboo_fence", "minecraft:bamboo_fence_gate", "minecraft:bamboo_pressure_plate", "minecraft:bamboo_button", "minecraft:bamboo_raft", "farmersdelight:bamboo_cabinet"]
+        rb_push_cut(mut rb, "salvaging/bamboo_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:bamboo_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:birch_chest_boat"]
+        rb_push_cut(mut rb, "salvaging/birch_chest_boat", inp, TOOL_HOE, "minecraft:block.wood.break", rb_out("minecraft:birch_boat", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 10] = ["minecraft:birch_door", "minecraft:birch_trapdoor", "minecraft:birch_sign", "minecraft:birch_hanging_sign", "minecraft:birch_fence", "minecraft:birch_fence_gate", "minecraft:birch_pressure_plate", "minecraft:birch_button", "minecraft:birch_boat", "farmersdelight:birch_cabinet"]
+        rb_push_cut(mut rb, "salvaging/birch_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:birch_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:bricks"]
+        rb_push_cut(mut rb, "salvaging/bricks", inp, TOOL_PICKAXE, "minecraft:block.wood.break", rb_out("minecraft:brick", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:cherry_chest_boat"]
+        rb_push_cut(mut rb, "salvaging/cherry_chest_boat", inp, TOOL_HOE, "minecraft:block.wood.break", rb_out("minecraft:cherry_boat", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 10] = ["minecraft:cherry_door", "minecraft:cherry_trapdoor", "minecraft:cherry_sign", "minecraft:cherry_hanging_sign", "minecraft:cherry_fence", "minecraft:cherry_fence_gate", "minecraft:cherry_pressure_plate", "minecraft:cherry_button", "minecraft:cherry_boat", "farmersdelight:cherry_cabinet"]
+        rb_push_cut(mut rb, "salvaging/cherry_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:cherry_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:chest_minecart"]
+        rb_push_cut(mut rb, "salvaging/chest_minecart", inp, TOOL_HOE, "minecraft:block.metal.break", rb_out("minecraft:minecart", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 9] = ["minecraft:crimson_door", "minecraft:crimson_trapdoor", "minecraft:crimson_sign", "minecraft:crimson_hanging_sign", "minecraft:crimson_fence", "minecraft:crimson_fence_gate", "minecraft:crimson_pressure_plate", "minecraft:crimson_button", "farmersdelight:crimson_cabinet"]
+        rb_push_cut(mut rb, "salvaging/crimson_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:crimson_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:dark_oak_chest_boat"]
+        rb_push_cut(mut rb, "salvaging/dark_oak_chest_boat", inp, TOOL_HOE, "minecraft:block.wood.break", rb_out("minecraft:dark_oak_boat", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 10] = ["minecraft:dark_oak_door", "minecraft:dark_oak_trapdoor", "minecraft:dark_oak_sign", "minecraft:dark_oak_hanging_sign", "minecraft:dark_oak_fence", "minecraft:dark_oak_fence_gate", "minecraft:dark_oak_pressure_plate", "minecraft:dark_oak_button", "minecraft:dark_oak_boat", "farmersdelight:dark_oak_cabinet"]
+        rb_push_cut(mut rb, "salvaging/dark_oak_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:dark_oak_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:deepslate"]
+        rb_push_cut(mut rb, "salvaging/deepslate", inp, TOOL_PICKAXE, "minecraft:block.wood.break", rb_out("minecraft:cobbled_deepslate", 1i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:furnace_minecart"]
+        rb_push_cut(mut rb, "salvaging/furnace_minecart", inp, TOOL_HOE, "minecraft:block.metal.break", rb_out("minecraft:minecart", 1i32, 10000u16), rb_out("minecraft:furnace", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:hopper_minecart"]
+        rb_push_cut(mut rb, "salvaging/hopper_minecart", inp, TOOL_HOE, "minecraft:block.metal.break", rb_out("minecraft:minecart", 1i32, 10000u16), rb_out("minecraft:hopper", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:jungle_chest_boat"]
+        rb_push_cut(mut rb, "salvaging/jungle_chest_boat", inp, TOOL_HOE, "minecraft:block.wood.break", rb_out("minecraft:jungle_boat", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 10] = ["minecraft:jungle_door", "minecraft:jungle_trapdoor", "minecraft:jungle_sign", "minecraft:jungle_hanging_sign", "minecraft:jungle_fence", "minecraft:jungle_fence_gate", "minecraft:jungle_pressure_plate", "minecraft:jungle_button", "minecraft:jungle_boat", "farmersdelight:jungle_cabinet"]
+        rb_push_cut(mut rb, "salvaging/jungle_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:jungle_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 4] = ["minecraft:leather_helmet", "minecraft:leather_chestplate", "minecraft:leather_leggings", "minecraft:leather_boots"]
+        rb_push_cut(mut rb, "salvaging/leather_armor", inp, TOOL_SHEARS, "minecraft:entity.sheep.shear", rb_out("minecraft:leather", 1i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:leather_horse_armor"]
+        rb_push_cut(mut rb, "salvaging/leather_horse_armor", inp, TOOL_SHEARS, "minecraft:entity.sheep.shear", rb_out("minecraft:leather", 2i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:mangrove_chest_boat"]
+        rb_push_cut(mut rb, "salvaging/mangrove_chest_boat", inp, TOOL_HOE, "minecraft:block.wood.break", rb_out("minecraft:mangrove_boat", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 10] = ["minecraft:mangrove_door", "minecraft:mangrove_trapdoor", "minecraft:mangrove_sign", "minecraft:mangrove_hanging_sign", "minecraft:mangrove_fence", "minecraft:mangrove_fence_gate", "minecraft:mangrove_pressure_plate", "minecraft:mangrove_button", "minecraft:mangrove_boat", "farmersdelight:mangrove_cabinet"]
+        rb_push_cut(mut rb, "salvaging/mangrove_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:mangrove_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:nether_bricks"]
+        rb_push_cut(mut rb, "salvaging/nether_bricks", inp, TOOL_PICKAXE, "minecraft:block.wood.break", rb_out("minecraft:nether_brick", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:oak_chest_boat"]
+        rb_push_cut(mut rb, "salvaging/oak_chest_boat", inp, TOOL_HOE, "minecraft:block.wood.break", rb_out("minecraft:oak_boat", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 10] = ["minecraft:oak_door", "minecraft:oak_trapdoor", "minecraft:oak_sign", "minecraft:oak_hanging_sign", "minecraft:oak_fence", "minecraft:oak_fence_gate", "minecraft:oak_pressure_plate", "minecraft:oak_button", "minecraft:oak_boat", "farmersdelight:oak_cabinet"]
+        rb_push_cut(mut rb, "salvaging/oak_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:oak_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:quartz_block"]
+        rb_push_cut(mut rb, "salvaging/quartz_block", inp, TOOL_PICKAXE, "minecraft:block.wood.break", rb_out("minecraft:quartz", 4i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:saddle"]
+        rb_push_cut(mut rb, "salvaging/saddle", inp, TOOL_SHEARS, "minecraft:entity.sheep.shear", rb_out("minecraft:leather", 2i32, 10000u16), rb_out("minecraft:iron_nugget", 2i32, 5000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:spruce_chest_boat"]
+        rb_push_cut(mut rb, "salvaging/spruce_chest_boat", inp, TOOL_HOE, "minecraft:block.wood.break", rb_out("minecraft:spruce_boat", 1i32, 10000u16), rb_out("minecraft:chest", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 10] = ["minecraft:spruce_door", "minecraft:spruce_trapdoor", "minecraft:spruce_sign", "minecraft:spruce_hanging_sign", "minecraft:spruce_fence", "minecraft:spruce_fence_gate", "minecraft:spruce_pressure_plate", "minecraft:spruce_button", "minecraft:spruce_boat", "farmersdelight:spruce_cabinet"]
+        rb_push_cut(mut rb, "salvaging/spruce_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:spruce_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:stone"]
+        rb_push_cut(mut rb, "salvaging/stone", inp, TOOL_PICKAXE, "minecraft:block.wood.break", rb_out("minecraft:cobblestone", 1i32, 10000u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+    {
+        let inp: [str; 1] = ["minecraft:tnt_minecart"]
+        rb_push_cut(mut rb, "salvaging/tnt_minecart", inp, TOOL_HOE, "minecraft:block.metal.break", rb_out("minecraft:minecart", 1i32, 10000u16), rb_out("minecraft:tnt", 1i32, 10000u16), rb_empty_out(), 2u8)
+    }
+    {
+        let inp: [str; 9] = ["minecraft:warped_door", "minecraft:warped_trapdoor", "minecraft:warped_sign", "minecraft:warped_hanging_sign", "minecraft:warped_fence", "minecraft:warped_fence_gate", "minecraft:warped_pressure_plate", "minecraft:warped_button", "farmersdelight:warped_cabinet"]
+        rb_push_cut(mut rb, "salvaging/warped_furniture", inp, TOOL_AXE, "minecraft:block.wood.break", rb_out("minecraft:warped_planks", 1i32, 7500u16), rb_empty_out(), rb_empty_out(), 1u8)
+    }
+}
+
+priv fn rb_init_campfire(mut rb: FdRecipeBook) {
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:potato"), result_hash: content.id_hash_full("minecraft:baked_potato"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:beef"), result_hash: content.id_hash_full("minecraft:cooked_beef"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:chicken"), result_hash: content.id_hash_full("minecraft:cooked_chicken"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:cod"), result_hash: content.id_hash_full("minecraft:cooked_cod"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:mutton"), result_hash: content.id_hash_full("minecraft:cooked_mutton"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:porkchop"), result_hash: content.id_hash_full("minecraft:cooked_porkchop"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:rabbit"), result_hash: content.id_hash_full("minecraft:cooked_rabbit"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:salmon"), result_hash: content.id_hash_full("minecraft:cooked_salmon"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:kelp"), result_hash: content.id_hash_full("minecraft:dried_kelp"), cook_time: 600u32, xp_x1000: 100u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("farmersdelight:minced_beef"), result_hash: content.id_hash_full("farmersdelight:beef_patty"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("farmersdelight:bacon"), result_hash: content.id_hash_full("farmersdelight:cooked_bacon"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("farmersdelight:chicken_cuts"), result_hash: content.id_hash_full("farmersdelight:cooked_chicken_cuts"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("farmersdelight:cod_slice"), result_hash: content.id_hash_full("farmersdelight:cooked_cod_slice"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("farmersdelight:mutton_chops"), result_hash: content.id_hash_full("farmersdelight:cooked_mutton_chops"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("farmersdelight:salmon_slice"), result_hash: content.id_hash_full("farmersdelight:cooked_salmon_slice"), cook_time: 600u32, xp_x1000: 350u32 })
+    rb.campfire.push(CampfireRecipe { input_hash: content.id_hash_full("minecraft:egg"), result_hash: content.id_hash_full("farmersdelight:fried_egg"), cook_time: 600u32, xp_x1000: 350u32 })
+}
+
+/// Builds the complete `FdRecipeBook` once at initialization.
+pub fn FdRecipeBook.new() -> FdRecipeBook {
+    let rb: FdRecipeBook = FdRecipeBook {
+        item_pool: Vec.with_capacity<u64>(768u64)
+        cooking: Vec.with_capacity<CookingRecipe>(32u64)
+        cutting: Vec.with_capacity<CuttingRecipe>(112u64)
+        campfire: Vec.with_capacity<CampfireRecipe>(20u64)
+    }
+    rb_init_cooking(mut rb)
+    rb_init_cutting_a(mut rb)
+    rb_init_cutting_b(mut rb)
+    rb_init_campfire(mut rb)
+    move rb
+}
+
+priv fn rb_try_augment(
+    u: u64,
+    n: u64,
+    adj: [u8; 6],
+    mut seen: [bool; 6],
+    mut match_r: [i8; 6],
+) -> bool {
+    let mask: u8 = adj[u]
+    let v: u64 = 0u64
+    while v < n {
+        if (mask & (1u8 << v.to_u8())) != 0u8 && !seen[v] {
+            seen[v] = true
+            let cur: i8 = match_r[v]
+            if cur < 0i8 || rb_try_augment(cur.to_u64(), n, adj, mut seen, mut match_r) {
+                match_r[v] = u.to_i8()
+                return true
+            }
+        }
+        v += 1u64
+    }
+    false
+}
+
+/// Finds the index of the first Cooking Pot recipe matching the 6 input slots (shapeless,
+/// exact bipartite matching, zero heap allocations).
+pub fn match_cooking_recipe(rb: FdRecipeBook, inputs: [FdStack; 6]) -> Option<u32> {
+    let present: [u64; 6] = [0u64; 6]
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 6u64 {
+        if !FdStack.is_empty(inputs[i]) {
+            present[n] = inputs[i].item_hash
+            n += 1u64
+        }
+        i += 1u64
+    }
+    if n == 0u64 {
+        return .None
+    }
+    let pool: [u64] = rb.item_pool.view_of()
+    let ri: u64 = 0u64
+    while ri < rb.cooking.len() {
+        let rc: u64 = rb.cooking[ri].ing_count.to_u64()
+        if rc == n {
+            let adj: [u8; 6] = [0u8; 6]
+            let ok_rows: bool = true
+            let u: u64 = 0u64
+            while u < n {
+                let m: u8 = 0u8
+                let v: u64 = 0u64
+                while v < n {
+                    if rb_span_has(pool, rb.cooking[ri].ings[v], present[u]) {
+                        m = m | (1u8 << v.to_u8())
+                    }
+                    v += 1u64
+                }
+                if m == 0u8 {
+                    ok_rows = false
+                    break
+                }
+                adj[u] = m
+                u += 1u64
+            }
+            if ok_rows {
+                let match_r: [i8; 6] = [-1i8; 6]
+                let matched: u64 = 0u64
+                let k: u64 = 0u64
+                while k < n {
+                    let seen: [bool; 6] = [false; 6]
+                    if rb_try_augment(k, n, adj, mut seen, mut match_r) {
+                        matched += 1u64
+                    } else {
+                        break
+                    }
+                    k += 1u64
+                }
+                if matched == n {
+                    return .Some(ri.to_u32())
+                }
+            }
+        }
+        ri += 1u64
+    }
+    .None
+}
+
+/// Returns `true` when `item_hash` matches ingredient slot `ing_idx` of cooking recipe `recipe_idx`.
+pub fn cooking_ing_matches(rb: FdRecipeBook, recipe_idx: u32, ing_idx: u64, item_hash: u64) -> bool {
+    let ri: u64 = recipe_idx.to_u64()
+    if ri >= rb.cooking.len() || ing_idx >= rb.cooking[ri].ing_count.to_u64() {
+        return false
+    }
+    rb_span_has(rb.item_pool.view_of(), rb.cooking[ri].ings[ing_idx], item_hash)
+}
+
+/// Returns the first representative item hash for ingredient `ing_idx` of cooking recipe `recipe_idx`.
+pub fn cooking_ing_first(rb: FdRecipeBook, recipe_idx: u32, ing_idx: u64) -> u64 {
+    let ri: u64 = recipe_idx.to_u64()
+    if ri >= rb.cooking.len() || ing_idx >= rb.cooking[ri].ing_count.to_u64() {
+        return 0u64
+    }
+    let sp: IngSpan = rb.cooking[ri].ings[ing_idx]
+    if sp.len == 0u32 { 0u64 } else { rb.item_pool[sp.off.to_u64()] }
+}
+
+/// Finds the first Cutting Board recipe matching `(input_hash, tool_kind)` (zero heap allocations).
+pub fn match_cutting_recipe(rb: FdRecipeBook, input_hash: u64, tool_kind: u8) -> Option<u32> {
+    if input_hash == 0u64 || tool_kind == TOOL_NONE {
+        return .None
+    }
+    let pool: [u64] = rb.item_pool.view_of()
+    let i: u64 = 0u64
+    while i < rb.cutting.len() {
+        if rb.cutting[i].tool_kind == tool_kind && rb_span_has(pool, rb.cutting[i].input, input_hash) {
+            return .Some(i.to_u32())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Returns `true` if any Cutting Board recipe accepts `input_hash` with any tool.
+pub fn has_any_cutting_recipe(rb: FdRecipeBook, input_hash: u64) -> bool {
+    if input_hash == 0u64 {
+        return false
+    }
+    let pool: [u64] = rb.item_pool.view_of()
+    let i: u64 = 0u64
+    while i < rb.cutting.len() {
+        if rb_span_has(pool, rb.cutting[i].input, input_hash) {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Rolls outputs for cutting recipe `recipe_idx` into `out`, returning the count written (`0..=4`).
+/// Matches upstream `CuttingBoardRecipe.rollResults` with `fortune_bonus` per Fortune level.
+pub fn roll_cutting_outputs(
+    rb: FdRecipeBook,
+    recipe_idx: u32,
+    fortune_level: u32,
+    fortune_bonus: f32,
+    mut rng: prim.SplitMix64,
+    mut out: [FdStack; 4],
+) -> u64 {
+    let ri: u64 = recipe_idx.to_u64()
+    if ri >= rb.cutting.len() {
+        return 0u64
+    }
+    let bonus: f32 = if std.f32.is_finite(fortune_bonus) && fortune_bonus > 0.0f32 { fortune_bonus } else { 0.0f32 }
+    let n: u64 = rb.cutting[ri].out_count.to_u64()
+    let written: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n && i < 4u64 {
+        let co: ChanceOut = rb.cutting[ri].outs[i]
+        if co.item_hash != 0u64 && co.count > 0i32 {
+            let cnt: i32 = co.count
+            if co.chance_bps < 10000u16 {
+                let base_p: f32 = co.chance_bps.to_f32() / 10000.0f32
+                let eff_p: f32 = base_p + fortune_level.to_f32() * bonus
+                let roll: f32 = rng.next_f32()
+                if roll >= eff_p {
+                    cnt = 0i32
+                }
+            }
+            if cnt > 0i32 {
+                out[written] = FdStack.new(co.item_hash, cnt, 0u32)
+                written += 1u64
+            }
+        }
+        i += 1u64
+    }
+    written
+}
+
+/// Finds the Campfire cooking recipe for `input_hash` (zero heap allocations).
+pub fn match_campfire_recipe(rb: FdRecipeBook, input_hash: u64) -> Option<CampfireRecipe> {
+    if input_hash == 0u64 {
+        return .None
+    }
+    let i: u64 = 0u64
+    while i < rb.campfire.len() {
+        let r: CampfireRecipe = rb.campfire[i]
+        if r.input_hash == input_hash {
+            return .Some(r)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Computes Skillet cooking time in ticks from a campfire recipe duration and Fire Aspect level.
+/// Matches upstream `SkilletBlock.getSkilletCookingTime` (600 -> 120 base, -30/level, min 60).
+pub fn skillet_cook_time(original_ticks: u32, fire_aspect_level: u32) -> u32 {
+    let base: f32 = if original_ticks > 0u32 { original_ticks.to_f32() } else { 600.0f32 }
+    let mult: f32 = 0.2f32 - fire_aspect_level.to_f32() * 0.05f32
+    let clamped: f32 = if mult < 0.1f32 { 0.1f32 } else { mult }
+    let ticks: u32 = std.f32.floor(base * clamped).to_u32()
+    if ticks < 60u32 { 60u32 } else { ticks }
+}
+
+/// Pure evaluator for upstream `farmersdelight:dough` (1 wheat + 1 water bucket -> 1 wheat_dough,
+/// returning the full water bucket intact in its slot). Ready for `BLK-029` crafting-assembly hook.
+pub fn eval_dough_recipe(grid: [FdStack]) -> Option<(FdStack, u64)> {
+    let wheat_h: u64 = mc_hash("wheat")
+    let water_h: u64 = mc_hash("water_bucket")
+    let saw_wheat: bool = false
+    let water_slot: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < grid.len() {
+        let s: FdStack = grid[i]
+        if !FdStack.is_empty(s) {
+            if s.item_hash == wheat_h {
+                if saw_wheat { return .None }
+                saw_wheat = true
+            } else if s.item_hash == water_h {
+                if water_slot is .Some(_) { return .None }
+                water_slot = .Some(i)
+            } else {
+                return .None
+            }
+        }
+        i += 1u64
+    }
+    if saw_wheat {
+        if water_slot is .Some(ws) {
+            return .Some((FdStack.new(fd_hash("wheat_dough"), 1i32, 0u32), ws))
+        }
+    }
+    .None
+}
+
+/// Pure evaluator for upstream `farmersdelight:food_serving` (filled Cooking Pot + matching
+/// container -> 1 meal serving + decremented meal stack remaining in the pot).
+pub fn eval_food_serving_recipe(
+    pot_meal: FdStack,
+    pot_container_hash: u64,
+    second_item: FdStack,
+) -> Option<(FdStack, FdStack)> {
+    if FdStack.is_empty(pot_meal) || pot_container_hash == 0u64 || FdStack.is_empty(second_item) {
+        return .None
+    }
+    if second_item.item_hash != pot_container_hash {
+        return .None
+    }
+    let served: FdStack = FdStack.new(pot_meal.item_hash, 1i32, pot_meal.meta_id)
+    let rem: FdStack = FdStack.new(pot_meal.item_hash, pot_meal.count - 1i32, pot_meal.meta_id)
+    .Some((served, rem))
+}
+
+priv fn rb_tool_rep_hash(tool_kind: u8) -> u64 {
+    match tool_kind {
+        TOOL_KNIFE => fd_hash("iron_knife"),
+        TOOL_AXE => mc_hash("iron_axe"),
+        TOOL_PICKAXE => mc_hash("iron_pickaxe"),
+        TOOL_SHOVEL => mc_hash("iron_shovel"),
+        TOOL_HOE => mc_hash("iron_hoe"),
+        TOOL_SHEARS => mc_hash("shears"),
+        _ => fd_hash("iron_knife"),
+    }
+}
+
+/// Builds the `MRC2` (`SECT_RECIPE_GRAPH`) payload exposing all Farmer's Delight custom
+/// categories (`farmersdelight:cooking`, `farmersdelight:cutting`, `farmersdelight:decomposition`)
+/// plus campfire recipes to JEI and other recipe viewers.
+pub fn build_fd_mrcp() -> Vec<u8> {
+    let rb: FdRecipeBook = FdRecipeBook.new()
+    let mb: craft.MrcpBuilder = craft.MrcpBuilder.new()
+    let cat_cook: u64 = fd_hash("cooking")
+    let cat_cut: u64 = fd_hash("cutting")
+    let cat_decomp: u64 = fd_hash("decomposition")
+    let cat_camp: u64 = mc_hash("campfire_cooking")
+    let next_id: u32 = 1u32
+
+    let ins: Vec<craft.MrcpIngredient> = Vec.with_capacity<craft.MrcpIngredient>(8u64)
+    let outs: Vec<craft.Output> = Vec.with_capacity<craft.Output>(4u64)
+
+    let i: u64 = 0u64
+    while i < rb.cooking.len() {
+        ins.clear()
+        outs.clear()
+        let n: u64 = rb.cooking[i].ing_count.to_u64()
+        let k: u64 = 0u64
+        while k < n {
+            let rep: u64 = cooking_ing_first(rb, i.to_u32(), k)
+            ins.push(craft.MrcpIngredient {
+                key_or_tag: rep
+                count: 1i64
+                is_tag: false
+                match_meta: false
+                reusable: false
+                slot_idx: k.to_u8()
+                remaining_item: 0u64
+            })
+            k += 1u64
+        }
+        if rb.cooking[i].container_hash != 0u64 {
+            ins.push(craft.MrcpIngredient {
+                key_or_tag: rb.cooking[i].container_hash
+                count: 1i64
+                is_tag: false
+                match_meta: false
+                reusable: false
+                slot_idx: 7u8
+                remaining_item: 0u64
+            })
+        }
+        outs.push(craft.Output.guaranteed(rb.cooking[i].result_hash, rb.cooking[i].result_count.to_i64()))
+        let rname: str = "farmersdelight:cooking/${rb.cooking[i].id}"
+        let _: u32 = craft.MrcpBuilder.add_recipe_raw(
+            mut mb, next_id, craft.MRCP_TYPE_PROCESSING, craft.MRCP_MACHINE_PROCESSING,
+            rb.cooking[i].cook_time, 0i64, 0i16, rb.cooking[i].xp_x1000, cat_cook,
+            ins.view_of(), outs.view_of(), rname,
+        )
+        next_id += 1u32
+        i += 1u64
+    }
+
+    i = 0u64
+    while i < rb.cutting.len() {
+        ins.clear()
+        outs.clear()
+        let sp: IngSpan = rb.cutting[i].input
+        let rep_in: u64 = if sp.len > 0u32 { rb.item_pool[sp.off.to_u64()] } else { 0u64 }
+        ins.push(craft.MrcpIngredient {
+            key_or_tag: rep_in
+            count: 1i64
+            is_tag: false
+            match_meta: false
+            reusable: false
+            slot_idx: 0u8
+            remaining_item: 0u64
+        })
+        ins.push(craft.MrcpIngredient {
+            key_or_tag: rb_tool_rep_hash(rb.cutting[i].tool_kind)
+            count: 1i64
+            is_tag: false
+            match_meta: false
+            reusable: true
+            slot_idx: 1u8
+            remaining_item: 0u64
+        })
+        let on: u64 = rb.cutting[i].out_count.to_u64()
+        let k: u64 = 0u64
+        while k < on {
+            let co: ChanceOut = rb.cutting[i].outs[k]
+            outs.push(craft.Output.chance(co.item_hash, co.count.to_i64(), co.chance_bps))
+            k += 1u64
+        }
+        let rname: str = "farmersdelight:${rb.cutting[i].id}"
+        let _: u32 = craft.MrcpBuilder.add_recipe_raw(
+            mut mb, next_id, craft.MRCP_TYPE_PROCESSING, craft.MRCP_MACHINE_PROCESSING,
+            1u32, 0i64, 0i16, 0u32, cat_cut,
+            ins.view_of(), outs.view_of(), rname,
+        )
+        next_id += 1u32
+        i += 1u64
+    }
+
+    i = 0u64
+    while i < rb.campfire.len() {
+        ins.clear()
+        outs.clear()
+        let cr: CampfireRecipe = rb.campfire[i]
+        ins.push(craft.MrcpIngredient {
+            key_or_tag: cr.input_hash
+            count: 1i64
+            is_tag: false
+            match_meta: false
+            reusable: false
+            slot_idx: 0u8
+            remaining_item: 0u64
+        })
+        outs.push(craft.Output.guaranteed(cr.result_hash, 1i64))
+        let rname: str = "farmersdelight:campfire_${i}"
+        let _: u32 = craft.MrcpBuilder.add_recipe_raw(
+            mut mb, next_id, craft.MRCP_TYPE_CAMPFIRE, craft.MRCP_MACHINE_CAMPFIRE,
+            cr.cook_time, 0i64, 0i16, cr.xp_x1000, cat_camp,
+            ins.view_of(), outs.view_of(), rname,
+        )
+        next_id += 1u32
+        i += 1u64
+    }
+
+    // Decomposition: organic_compost -> rich_soil
+    ins.clear()
+    outs.clear()
+    ins.push(craft.MrcpIngredient {
+        key_or_tag: fd_hash("organic_compost")
+        count: 1i64
+        is_tag: false
+        match_meta: false
+        reusable: false
+        slot_idx: 0u8
+        remaining_item: 0u64
+    })
+    outs.push(craft.Output.guaranteed(fd_hash("rich_soil"), 1i64))
+    let _: u32 = craft.MrcpBuilder.add_recipe_raw(
+        mut mb, next_id, craft.MRCP_TYPE_PROCESSING, craft.MRCP_MACHINE_PROCESSING,
+        1200u32, 0i64, 0i16, 0u32, cat_decomp,
+        ins.view_of(), outs.view_of(), "farmersdelight:decomposition/organic_compost",
+    )
+
+    craft.MrcpBuilder.finish(move mb)
+}
