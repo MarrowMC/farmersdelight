@@ -1282,7 +1282,14 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 60
+        "ticks": 40
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
       }
     },
     {
@@ -1554,6 +1561,22 @@
       "method": "POST",
       "path": "/act",
       "body": {
+        "type": "cmd",
+        "text": "/item replace entity @p hotbar.7 with minecraft:diamond_pickaxe[minecraft:damage=700] 1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/item replace entity @p hotbar.8 with minecraft:diamond_pickaxe[minecraft:damage=1200] 1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
         "type": "teleport",
         "pos": [
           -3.5,
@@ -1671,6 +1694,58 @@
       "body": {
         "type": "click",
         "x": 248,
+        "y": 123,
+        "button": 0,
+        "action": "tap",
+        "space": "gui"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.synth_queue_len",
+      "value": 0,
+      "timeout_ms": 5000,
+      "poll_ms": 20
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 374,
+        "y": 247,
+        "button": 0,
+        "action": "tap",
+        "space": "gui"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.synth_queue_len",
+      "value": 0,
+      "timeout_ms": 5000,
+      "poll_ms": 20
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 266,
         "y": 123,
         "button": 0,
         "action": "tap",
@@ -1911,6 +1986,545 @@
       "body": {
         "ticks": 4
       }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.marrow_screen_open",
+      "value": false,
+      "timeout_ms": 5000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/kill @e[type=minecraft:item]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/item replace entity @p hotbar.0 with minecraft:netherite_axe 1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "select_hotbar",
+        "slot": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 320,
+        "y": 180,
+        "button": 0,
+        "action": "down",
+        "space": "gui"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 30
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 320,
+        "y": 180,
+        "button": 0,
+        "action": "up",
+        "space": "gui"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.synth_queue_len",
+      "value": 0,
+      "timeout_ms": 5000,
+      "poll_ms": 20
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -4,
+        64,
+        5
+      ],
+      "block": "minecraft:air"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/tp @e[type=minecraft:item] @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 15
+      }
+    },
+    {
+      "type": "item_total_eq",
+      "item": "farmersdelight:beef_stew",
+      "expected": 1
+    },
+    {
+      "type": "item_total_eq",
+      "item": "farmersdelight:oak_cabinet",
+      "expected": 1
+    },
+    {
+      "type": "item_total_eq",
+      "item": "minecraft:diamond_pickaxe",
+      "expected": 2
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if items entity @p container.* minecraft:diamond_pickaxe[minecraft:damage=700] run setblock -4 64 2 minecraft:emerald_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if items entity @p container.* minecraft:diamond_pickaxe[minecraft:damage=1200] run setblock -4 64 1 minecraft:emerald_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -4,
+        64,
+        2
+      ],
+      "block": "minecraft:emerald_block"
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -4,
+        64,
+        1
+      ],
+      "block": "minecraft:emerald_block"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/clear @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/kill @e[type=minecraft:item]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/item replace entity @p hotbar.0 with farmersdelight:wooden_basket 1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "select_hotbar",
+        "slot": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          -1.5,
+          64,
+          -6.5
+        ],
+        "yaw": 0,
+        "pitch": 28.4,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 320,
+        "y": 180,
+        "button": 1,
+        "action": "tap",
+        "space": "gui"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.synth_queue_len",
+      "value": 0,
+      "timeout_ms": 5000,
+      "poll_ms": 20
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -2,
+        64,
+        -4
+      ],
+      "block": "farmersdelight:wooden_basket"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/item replace entity @p hotbar.0 with minecraft:apple 5"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          -1.5,
+          64,
+          -6.5
+        ],
+        "yaw": 0,
+        "pitch": 22,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 320,
+        "y": 180,
+        "button": 1,
+        "action": "tap",
+        "space": "gui"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.synth_queue_len",
+      "value": 0,
+      "timeout_ms": 5000,
+      "poll_ms": 20
+    },
+    {
+      "type": "wait_state",
+      "field": "client.marrow_screen_open",
+      "value": true,
+      "timeout_ms": 5000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 248,
+        "y": 247,
+        "button": 0,
+        "action": "tap",
+        "space": "gui"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.synth_queue_len",
+      "value": 0,
+      "timeout_ms": 5000,
+      "poll_ms": 20
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 248,
+        "y": 123,
+        "button": 0,
+        "action": "tap",
+        "space": "gui"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.synth_queue_len",
+      "value": 0,
+      "timeout_ms": 5000,
+      "poll_ms": 20
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "09_basket_gui.png"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "Escape",
+        "action": "tap"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.synth_queue_len",
+      "value": 0,
+      "timeout_ms": 5000,
+      "poll_ms": 20
+    },
+    {
+      "type": "wait_state",
+      "field": "client.marrow_screen_open",
+      "value": false,
+      "timeout_ms": 5000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "type": "item_total_eq",
+      "item": "minecraft:apple",
+      "expected": 0
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/item replace entity @p hotbar.0 with minecraft:netherite_axe 1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "select_hotbar",
+        "slot": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 320,
+        "y": 180,
+        "button": 0,
+        "action": "down",
+        "space": "gui"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 30
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 320,
+        "y": 180,
+        "button": 0,
+        "action": "up",
+        "space": "gui"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.synth_queue_len",
+      "value": 0,
+      "timeout_ms": 5000,
+      "poll_ms": 20
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -2,
+        64,
+        -4
+      ],
+      "block": "minecraft:air"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/tp @e[type=minecraft:item] @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 15
+      }
+    },
+    {
+      "type": "item_total_eq",
+      "item": "minecraft:apple",
+      "expected": 5
+    },
+    {
+      "type": "item_total_eq",
+      "item": "farmersdelight:wooden_basket",
+      "expected": 1
     }
   ],
   "assertions": [

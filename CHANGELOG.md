@@ -2,6 +2,34 @@
 
 All notable changes to the unofficial Marrow port of Farmer's Delight are recorded here.
 
+## 2026-12-26 v0.0.2
+
+Item-conservation and packaging update for standalone vanilla Minecraft `26.4.1`. Built and verified against Marrow `v0.3.9` (`40b25370`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.8"`).
+
+### Highlights
+
+- **Exact Item Conservation in Containers**: You no longer lose items when closing a Cooking Pot, Cabinet, or Basket or moving stacks while holding an opaque (`META_ID_INVALID`) item or when a host inventory write is rejected. ([#2](https://github.com/MarrowMC/farmersdelight/pull/2))
+- **Item Components Preserved Across World Reloads**: Enchanted, damaged, and renamed items stored in Cabinets, Baskets, Cooking Pots, Stoves, Skillets, Cutting Boards, or queued drops now keep their exact `MCP1` component data across world save and reload when the host rotates session `meta_id`s. ([#3](https://github.com/MarrowMC/farmersdelight/pull/3))
+- **Automatic Common Tag Bundling**: `marrow.blood` now declares `include_c_tags: true`, so `marrow fuse` includes required `c:*` tags automatically without passing `--include-c-tags`. ([#3](https://github.com/MarrowMC/farmersdelight/pull/3))
+
+### Kitchen, Crafting & Automation
+
+#### Bug fixes
+
+- Preserved non-empty inventory stacks carrying `META_ID_INVALID` (`0xFFFF_FFFF`) as occupied, locked slots instead of treating them as empty across container clicks, Cooking Pot recipe fill, Stove/Skillet/Cutting Board inserts, Basket suction, `PortBus` I/O, and custom crafting. ([#2](https://github.com/MarrowMC/farmersdelight/pull/2))
+- Replaced unchecked player-inventory diff flushing with write-checked commits so rejected `WorldWrite.set_player_slot` calls abort single-slot clicks, keep unwritten counts on quick-moves and double-click gathers, restore or drop on mid-swap hotbar failures, and refund or drop carried stacks safely on screen close. ([#2](https://github.com/MarrowMC/farmersdelight/pull/2))
+- Learned non-64 `max_stack` values from `WorldRead.player_item_details` for uncataloged unpatched (`meta_id == 0`) items (bounded at 4,096 entries). ([#2](https://github.com/MarrowMC/farmersdelight/pull/2))
+- Persisted failed `WorldWrite.drop_item` calls per world in a checksummed `FDDP` v1 blob (coalesced up to 4,096 entries) so queued drops flush once on reload and never leak into a different world. ([#2](https://github.com/MarrowMC/farmersdelight/pull/2))
+- Embedded canonical `MCP1` component patches in `FDSV` v2 and `FDDP` v2 saves (while still reading v1 saves), re-interned them under deterministic Blood-range `meta_id`s on `on_world_load`, remapped stored workstation slots, placed Skillet metadata, and queued drops, and deferred host writes/drops when `WorldWrite.component_intern` is temporarily rejected until retry succeeds. ([#3](https://github.com/MarrowMC/farmersdelight/pull/3))
+
+### Packaging & Compatibility
+
+#### Improvements
+
+- Added `include_c_tags: true` to `marrow.blood` for the mod's `c:*` tag references and bumped `sdk` to `^0.3.8` for Marrow `v0.3.9` compatibility (`SDK_SCHEMA_HASH=0x4300B5E946B6B30F`). ([#3](https://github.com/MarrowMC/farmersdelight/pull/3))
+
+**Full Changelog**: https://github.com/MarrowMC/farmersdelight/compare/v0.0.1...v0.0.2
+
 ## 2026-12-25 v0.0.1
 
 Initial unofficial, clean-room Blood port of Farmer's Delight `1.3.4` (`dd8b9b0bfe`, MIT) for standalone vanilla Minecraft `26.4.1`. Requires Marrow `v0.3.8+` (post-`v0.3.7` `main` `aa2a399d+`, `SDK_SCHEMA_HASH=0xB19BF5A8C4EF8AD2`).

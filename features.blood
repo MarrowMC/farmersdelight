@@ -1078,6 +1078,7 @@ pub fn on_craft_eval() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite,
             if !marrow.WorldWrite.component_intern(mid, payload.view_of()) {
                 return
             }
+            let _: bool = FdMetaCache.put(mut sl[0u64].meta_cache, mid, payload.view_of())
             FdWorld.put_pot_meal(mut sl[0u64].world, PotMealEntry { meta_id: mid, meal: rem_meal, container_hash: ch })
             sl[0u64].dirty = true
             marrow.Save.mark_dirty()
@@ -1199,7 +1200,7 @@ priv fn ft_reply_query_range(cat: FdCatalog, slots: [FdStack], lo: u64, hi: u64,
 }
 
 /// Extended dynamic `PortBus` I/O hook (`.PortIo`) powering vanilla hoppers, droppers, and mod pipes.
-pub fn on_port_io() needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
+pub fn on_port_io() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let .Some(req) = marrow.WorldWrite.port_io_request() else { return }
     if req.domain != marrow.PORT_DOMAIN_ITEM {
         return
@@ -1210,6 +1211,16 @@ pub fn on_port_io() needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
     let pos: PosKey = pos_key(req.dim, req.x, req.y, req.z)
     let amt_i32: i32 = if req.amount <= 0i64 { 0i32 } else if req.amount > 4096i64 { 4096i32 } else { req.amount.to_i32() }
     let in_stack: FdStack = FdStack.new(req.resource_hash, amt_i32, req.meta_id)
+    if !sl[0u64].unmirrored_meta.is_empty() {
+        hk_flush_unmirrored_meta(mut sl[0u64])
+        if req.op == marrow.PORT_IO_OP_EXTRACT && !sl[0u64].unmirrored_meta.is_empty() {
+            let _: bool = marrow.port_io_reply_amount(0i64)
+            return
+        }
+    }
+    if req.op == marrow.PORT_IO_OP_INSERT && !req.simulate && !FdStack.is_empty(in_stack) && in_stack.meta_id != 0u32 {
+        hk_cache_meta_from_host(mut sl[0u64], in_stack.meta_id)
+    }
 
     // 1. Cooking Pot (UP: slots 0..6; sides/DOWN: insert container slot 7, extract output slot 8).
     if FdWorld.find_pot(sl[0u64].world, pos) is .Some(pi) {
