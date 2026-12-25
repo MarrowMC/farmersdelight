@@ -1,8 +1,8 @@
 # Farmer's Delight Parity Manifest (`PARITY.md`)
 
 - **Upstream:** `https://github.com/vectorwing/FarmersDelight` (`1.21` branch, `v1.3.4`, commit `dd8b9b0bfec916a2da88a6d64e3a37f4a02c3259`, MIT)
-- **Target:** Standalone vanilla Minecraft `26.4.1` on Marrow `0.3.7` (`94aee11e`, `SDK_SCHEMA_HASH=0x64A2ADAA27C2D0CB`)
-- **Port status:** `BLOCKED_ON_CORE` on 3 small PR `#623` sign `BlockBase` bugs (`FD-FU-01`, `FD-FU-02`, `FD-FU-03`). No `v0.0.1` tag until those 3 rows reach `done`.
+- **Target:** Standalone vanilla Minecraft `26.4.1` on Marrow `0.3.7` (`aa2a399d`, `SDK_SCHEMA_HASH=0xB19BF5A8C4EF8AD2`, `ABI_SCHEMA_HASH=0x85489C13272F9C82`)
+- **Port status:** `SHIPPED` (`v0.0.1`, `0` pending, `0` blocked).
 - **Note on upstream `26.1` branch:** Checked `22fe987639` (2026-05-03); it is an incomplete WIP with `(ERRORS)` commits at `1.3.0`. Pinned `1.21` `v1.3.4` (`2026-08-29`) is the latest complete, released upstream version.
 
 ## Summary Counts
@@ -10,8 +10,8 @@
 | Surface | Upstream Count | Ported / Registered | Status |
 |---|---:|---:|---|
 | 1. Blocks (non-sign) | 64 | 64 (`MCNT` + `MSH2` + `MBSP` + `MBLX` + `BlockSound`) | `done` |
-| 1. Blocks (canvas signs) | 68 (17 x 4) | 68 (`BlockBase` signs + `32x32` block PNGs + `24x26`/`16x16` GUI PNGs) | `blocked:FD-FU-01,FD-FU-02,FD-FU-03` (mod-side wired; `/setblock` renders cleanly) |
-| 2. Items | 185 (184 tab + 1 hidden) | 185 (`MCNT` + `MITX` + `FdCatalog`) | `done` (34 sign items await `FD-FU-01`) |
+| 1. Blocks (canvas signs) | 68 (17 x 4) | 68 (`BlockBase` signs + `32x32` block PNGs + `24x26`/`16x16` GUI PNGs + default white text on 7 dark dyes) | `done` |
+| 2. Items | 185 (184 tab + 1 hidden) | 185 (`MCNT` + `MITX` + `FdCatalog` + `StandingAndWallBlockItem`/`HangingSignItem`) | `done` |
 | 3. Creative tabs | 1 | 1 (`farmersdelight:farmersdelight`, icon `stove`) | `done` |
 | 4. Recipes (vanilla serializers) | 166 + 3 gated crates | 166 vanilla + 3 `marrow:custom_crafting` crates | `done` |
 | 4. Recipes (custom) | 135 (28 cook + 105 cut + 2 special) | 133 (`recipes_data.blood` + `MRC2`) + 2 `marrow:custom_crafting` | `done` |
@@ -28,7 +28,7 @@
 | 6. Status effects | 2 (`nourishment`, `comfort`) | 2 (`TBL_EFFECT` + `EFF_FLAG_ALLOW_ALWAYS_EAT` + `on_effect_tick`) | `done` |
 | 6. Fluids | 0 | 0 | `done` (N/A) |
 | 6. Particles | 3 (`star`, `steam`, `sparkle`) | 3 (`TBL_PARTICLE` + `spawn_particle` + `ItemParticleOption`) | `done` |
-| 7. GUIs, HUDs & tooltips | 3 container + 2 sign + 2 HUD + tooltips | 3 container + Recipe Book + 2 `HOOK_HUD_PHASE` + `HOOK_ITEM_TOOLTIP` + `CookingPotTooltip` + `marrow:bar` | `blocked:FD-FU-02` (sign edit GUI texture alias) |
+| 7. GUIs, HUDs & tooltips | 3 container + 2 sign + 2 HUD + tooltips | 3 container + Recipe Book + `SignEditScreen` + `HangingSignEditScreen` + 2 `HOOK_HUD_PHASE` + `HOOK_ITEM_TOOLTIP` + `CookingPotTooltip` + `marrow:bar` | `done` |
 | 8. Keybinds | 0 custom (reuses attack for skillet flip) | 0 (LMB edge dispatches `.FlipSkillet`) | `done` |
 | 9. Commands | 0 | 0 | `done` (N/A) |
 | 10. Config options | 23 (20 common + 3 client) | 23 in `config.blood` (incl. stackable soups, rabbit stew buff, crop crates) | `done` |
@@ -38,18 +38,26 @@
 | 14. Localization | 45 lang files | 45 lang files (0 em dashes; `rice` uses `MITX_FLAG_USE_ITEM_DESC_PREFIX`) | `done` |
 | 15. Cross-mod interop | `PortBus`, `JEI`, hoppers, comparators, dispensers, AppleSkin | Dynamic `.PortIo` (6-face), `MRC2` (304), `BLK_HAS_COMPARATOR`, `BEV_DISPENSE`, AppleSkin co-load | `done` |
 
-## Remaining Core Blockers (`FD-FU-01..03`)
+## Verification Receipts (`snap-aa2a399d`)
 
-| ID | Priority | Core location | Issue |
-|---|---|---|---|
-| `FD-FU-01` | P0 | `Mc264ItemProps.registerModItem` | Missing `StandingAndWallBlockItem` / `HangingSignItem` branches on initial boot (present only in `Mc264Adapter.registerItemDef`). |
-| `FD-FU-02` | P0 | `VirtualPackV2.isSynthesizableClientAssetPath` | Rejects non-`.json` paths, so aliased `textures/gui/{signs,hanging_signs}/<ns>/<path>.png` entries return `null` and render missing-texture in `SignEditScreen` / `HangingSignEditScreen`. |
-| `FD-FU-03` | P1 | `MarrowBlockBases` sign `setPlacedBy` | `26.4.1` `BlockItem.updateBlockEntityComponents` runs `SignBlockEntity.applyImplicitComponents` after `onPlace`, overwriting `defaultTextColor` (`white`) back to `SignText.EMPTY` (`black`). |
+| Gate | Result |
+|---|---|
+| `marrow check . --strict-wiring` | Pass (`1` package, `12` edges, `0` cycles, `0` violations) |
+| `marrow test .` | Pass (`17/17`, `0` failed, `0` refused) |
+| `marrow fuse --compile --release --include-c-tags` | Pass (`0` warnings, `mcnt=365`, `mtag=716`, `mrcp2=304`, `mmdl=432`, `mloc2=14036`) |
+| `tests/e2e/01_kitchen_live_slice.json` (`1280x720`, `guiScale: 2`, `relaunch=true`) | Pass (`224/224`, `0` traps, `0` ghost screens) |
+| `tests/e2e/02_full_parity.json` (`1280x720`, `guiScale: 2`) | Pass (`596/596`, `0` `strict_logs` violations) |
+| `tests/e2e/03_appleskin_coload.json` (`1280x720`, `guiScale: 2`) | Pass (`51/51`) |
+| `tests/e2e/04_ultrawide_3440.json` (`3440x1440`, `guiScale: 3`) | Pass (`48/48`) |
+| Demo capture + silent `--audio-wav` (`farmersdelight-demo.webm`) | Pass (`971/971`, `288` frames, `24.0s`, VP9 + Opus, `mean_volume: -38.2 dB`, `max_volume: -6.6 dB`) |
 
 ## Intentional Notes & Minor Differences
 
 - **Wandering Trader trades:** Upstream `VillagerEvents.java` calls `itemForEmeraldTrade(item, 1, 12)` (`maxTrades=1, xp=12`); `villager_trade/wandering_trader/common/*.json` uses `max_uses: 12, xp: 1` matching vanilla wandering trader seed offers.
 - **Excluded third-party integrations:** CraftTweaker, EMI, Create, Create Addition, Origins, Sable, Serene Seasons, and Tinkers' Construct data are excluded (standalone Marrow ecosystem).
 - **Clean-room GUI assets:** 10 vanilla-derived GUI PNGs (`cooking_pot.png`, `fd_icons.png`, `jei/*`, `emi/*`, `sprites/recipe_book/*`) were excluded and rebuilt with native `kit_vanilla` 9-slice bevels and clean-room `9x9` pixel-aligned HUD icons.
-- **Minor `26.4.1` host notes:** Rope right-click plays `minecraft:block.bell.use` at an attached bell up to 24 blocks above (no `BellBlock.attemptToRing` swing/alert opcode yet); `rope_fence` avoids connecting to wooden fences via `BLOCK_BASE_FLAG_NO_DEFAULT_TAGS` and omitting `#minecraft:wooden_fences` (still shares `#minecraft:fences` with `nether_brick_fence`); `SecondaryPoiSensor` does not yet list `rich_soil_farmland`; `item_set_default_components` applies on the server JVM (shared in singleplayer; dedicated-server S2C sync is a future core follow-up).
+- **Minor `26.4.1` vanilla-interop notes (P2):**
+  - **Rope bell ringing:** Right-clicking a rope plays `minecraft:block.bell.use` at an attached `minecraft:bell` up to 24 blocks above; it does not yet swing the bell block entity or alert villagers because Marrow has no `BellBlock.attemptToRing` opcode yet.
+  - **Rope fence connection:** `rope_fence` uses `BLOCK_BASE_FLAG_NO_DEFAULT_TAGS` and omits `#minecraft:wooden_fences`, so it does not connect to wooden fences; it still connects to `nether_brick_fence` through `#minecraft:fences`.
+  - **Farmer villager POI & dedicated-server item defaults:** Vanilla `SecondaryPoiSensor` does not yet scan `rich_soil_farmland` as a secondary POI, and `item_set_default_components` (stackable soups and Rabbit Stew buff) mutates the server JVM registry (shared in singleplayer; dedicated-server S2C sync is a future Marrow core enhancement).
 - **`Comfort` effect:** Deprecated in upstream `1.3.4` (meals grant `Nourishment`), kept registered with full `on_effect_tick` healing and `HUD_PHASE_POST_HEALTH` overlay.

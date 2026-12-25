@@ -8,7 +8,7 @@ An **unofficial, clean-room Marrow port** of [Farmer's Delight](https://github.c
 
 ## Status
 
-**Blocked on 3 small Marrow core sign bugs (`FD-FU-01..03`).** No `v0.0.1` release is tagged yet. All 16 original `FD-GAP-01..16` surfaces are wired in Blood, assets, and data on `snap-94aee11e` (`SDK_SCHEMA_HASH=0x64A2ADAA27C2D0CB`). Only player-placed wall/wall-hanging canvas signs, the `SignEditScreen` / `HangingSignEditScreen` aliased GUI texture, and dark-sign default white text on player placement await a small host fix in Marrow core. See `PARITY.md` for the full manifest.
+**`v0.0.1` (pre-release).** Targets standalone vanilla Minecraft `26.4.1` on Marrow `v0.3.8+` (post-`v0.3.7` `main` `aa2a399d+`, `SDK_SCHEMA_HASH=0xB19BF5A8C4EF8AD2`). See `PARITY.md` for the full feature manifest and live verification receipts.
 
 ## Features
 
@@ -23,7 +23,7 @@ An **unofficial, clean-room Marrow port** of [Farmer's Delight](https://github.c
   - `organic_compost` -> `rich_soil` -> `rich_soil_farmland` (hoe-tilling, hydration, mushroom-to-colony conversion, random-tick crop boost), all 7 cultivated crops (including waterlogged `rice` + `rice_panicles` and climbing `tomatoes_on_rope`), 8 wild crops (including 2-block submerged `wild_rice` worldgen and 6 suspicious-stew effects), and 2 shearable mushroom colonies.
   - 4 pies (including placeable vanilla `pumpkin_pie`, knife slicing, and direct eating) and 6 feasts with `servings` blockstates, per-state `MSH2` shapes, and comparator output.
   - `safety_net` (0 fall damage + bounce), `straw_bale` and `rice_bale` (0.2x fall damage, flammability, campfire signal smoke), `rope` (extend, sneak-reel, bell sound), `rope_fence` / `rope_fence_gate`, `tatami` pairing, and 2-block `full_tatami_mat`.
-  - 68 canvas signs and hanging canvas signs converted to Minecraft `26.4.1` `32x32` block textures and `24x26` / `16x16` GUI textures (pending `FD-FU-01..03` for wall-item placement, edit-screen alias, and default white text).
+  - 68 canvas signs and hanging canvas signs (standing, wall, ceiling hanging, and wall hanging) with Minecraft `26.4.1` `32x32` block textures, `24x26` / `16x16` sign-editor GUI textures, and default white text on the 7 dark dye backgrounds.
 - **Items, crafting, combat, loot & world:**
   - 80 foods/drinks with `Consumable`, `use_remainder`/`craft_remainder`, 38 compostables, 24 fuels, 4 villager foods, `milk_bottle` / `hot_cocoa` / `melon_juice` / `melon_popsicle` effects, `dog_food` and `horse_feed` pet feeding, and config-gated stackable vanilla soups (16) + buffed Rabbit Stew (`14` nutrition, `21.0` saturation).
   - Custom crafting (`marrow:custom_crafting`): `wheat_dough_from_water` (keeps full water bucket), `food_serving` (serves from a filled Cooking Pot), and 3 config-gated vanilla crop crates.
