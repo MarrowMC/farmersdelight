@@ -77,6 +77,12 @@ pub struct FdLiveState {
     pub c2s_this_tick: u32
     /// Deferred world drops when the command ring is temporarily full.
     pub pending_drops: Vec<(PosKey, FdStack)>
+    /// Whether `pending_drops` has unsaved changes relative to `FD_SAVE_KEY_PENDING_DROPS`.
+    pub pending_drops_dirty: bool
+    /// Whether the active world currently holds a non-empty `FD_SAVE_KEY_PENDING_DROPS` blob.
+    pub pending_drops_on_disk: bool
+    /// Whether the last `FD_SAVE_KEY_PENDING_DROPS` load failed (blocks overwriting it).
+    pub pending_drops_load_failed: bool
     /// Whether config-gated vanilla item default components are currently applied.
     pub defaults_applied: bool
     /// Previous-frame left mouse button state for handheld Skillet flip edge detection.
@@ -128,6 +134,9 @@ priv fn hk_new_live_state() -> FdLiveState {
         prev_e_down: false
         c2s_this_tick: 0u32
         pending_drops: Vec.new<(PosKey, FdStack)>()
+        pending_drops_dirty: false
+        pending_drops_on_disk: false
+        pending_drops_load_failed: false
         defaults_applied: false
         prev_attack_down: false
         held_skillets: Vec.new<HeldSkilletState>()
@@ -231,8 +240,35 @@ priv fn hk_play_sound(sound_hash: u64, pos: PosKey, vol: f32, pitch: f32) needs 
     marrow.WorldWrite.play_sound(sound_hash, 0u64, pos.dim, p, vol, pitch, 0u16)
 }
 
+priv fn hk_queue_pending_drop(mut st: FdLiveState, pos: PosKey, stack: FdStack) {
+    if FdStack.is_empty(stack) || FdStack.is_opaque(stack) {
+        return
+    }
+    let raw_max: i32 = FdCatalog.max_stack(st.cat, stack.item_hash)
+    let cap: i32 = if raw_max < 1i32 { 1i32 } else if raw_max > 99i32 { 99i32 } else { raw_max }
+    let rem: i32 = stack.count
+    let i: u64 = 0u64
+    while i < st.pending_drops.len() && rem > 0i32 {
+        let (ep, es) = st.pending_drops[i]
+        if ep == pos && FdStack.same_item_meta(es, stack) && es.count < cap {
+            let space: i32 = cap - es.count
+            let mv: i32 = if rem < space { rem } else { space }
+            st.pending_drops[i] = (ep, FdStack.new(es.item_hash, es.count + mv, es.meta_id))
+            rem -= mv
+            st.pending_drops_dirty = true
+        }
+        i += 1u64
+    }
+    while rem > 0i32 && st.pending_drops.len() < MAX_PENDING_DROPS {
+        let mv: i32 = if rem < cap { rem } else { cap }
+        st.pending_drops.push((pos, FdStack.new(stack.item_hash, mv, stack.meta_id)))
+        rem -= mv
+        st.pending_drops_dirty = true
+    }
+}
+
 priv fn hk_drop_at(mut st: FdLiveState, pos: PosKey, stack: FdStack, dy: f64) needs { marrow.WorldWrite } {
-    if FdStack.is_empty(stack) {
+    if FdStack.is_empty(stack) || FdStack.is_opaque(stack) {
         return
     }
     let wp: marrow.Vec3d = marrow.Vec3d {
@@ -241,8 +277,8 @@ priv fn hk_drop_at(mut st: FdLiveState, pos: PosKey, stack: FdStack, dy: f64) ne
         z: pos.z.to_f64() + 0.5
     }
     let eid: ai.EntityId = marrow.WorldWrite.drop_item(pos.dim, wp, stack_to_drop_resource(stack))
-    if eid.bits == 0u64 && st.pending_drops.len() < 512u64 {
-        st.pending_drops.push((pos, stack))
+    if eid.bits == 0u64 {
+        hk_queue_pending_drop(mut st, pos, stack)
     }
 }
 
@@ -250,12 +286,31 @@ priv fn hk_flush_pending_drops(mut st: FdLiveState) needs { marrow.WorldWrite } 
     if st.pending_drops.is_empty() {
         return
     }
+    let was_dirty: bool = st.pending_drops_dirty
     let list: Vec<(PosKey, FdStack)> = std.mem.replace<Vec<(PosKey, FdStack)>>(mut st.pending_drops, Vec.new<(PosKey, FdStack)>())
+    let any_dropped: bool = false
     let i: u64 = 0u64
     while i < list.len() {
         let (pos, stack) = list[i]
-        hk_drop_at(mut st, pos, stack, 0.5)
+        if !FdStack.is_empty(stack) && !FdStack.is_opaque(stack) {
+            let wp: marrow.Vec3d = marrow.Vec3d {
+                x: pos.x.to_f64() + 0.5
+                y: pos.y.to_f64() + 0.5
+                z: pos.z.to_f64() + 0.5
+            }
+            let eid: ai.EntityId = marrow.WorldWrite.drop_item(pos.dim, wp, stack_to_drop_resource(stack))
+            if eid.bits == 0u64 {
+                hk_queue_pending_drop(mut st, pos, stack)
+            } else {
+                any_dropped = true
+            }
+        }
         i += 1u64
+    }
+    if any_dropped {
+        st.pending_drops_dirty = st.pending_drops_on_disk || !st.pending_drops.is_empty()
+    } else {
+        st.pending_drops_dirty = was_dirty
     }
 }
 
@@ -281,7 +336,7 @@ priv fn hk_consume_held(pid: u32, slot: u16, expected_hash: u64, count: i32, is_
         return true
     }
     let cur: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, slot))
-    if FdStack.is_empty(cur) || cur.item_hash != expected_hash || cur.count < count {
+    if FdStack.is_empty(cur) || FdStack.is_opaque(cur) || cur.item_hash != expected_hash || cur.count < count {
         return false
     }
     let next: FdStack = FdStack.new(cur.item_hash, cur.count - count, cur.meta_id)
@@ -289,13 +344,14 @@ priv fn hk_consume_held(pid: u32, slot: u16, expected_hash: u64, count: i32, is_
 }
 
 priv fn hk_give_or_drop(mut st: FdLiveState, pid: u32, fallback_pos: PosKey, stack: FdStack) needs { marrow.WorldRead, marrow.WorldWrite } {
-    if FdStack.is_empty(stack) {
+    if FdStack.is_empty(stack) || FdStack.is_opaque(stack) {
         return
     }
     let rem: i32 = stack.count
     let max_s: i32 = FdCatalog.max_stack(st.cat, stack.item_hash)
     if pid != 0u32 {
-        // Pass 1: merge into matching slots.
+        let track_open: bool = st.active_screen != SCREEN_NONE && st.active_player == pid
+        // Pass 1: merge into matching non-opaque slots.
         let s: u16 = 0u16
         while s < 36u16 && rem > 0i32 {
             let cur: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, s))
@@ -303,12 +359,17 @@ priv fn hk_give_or_drop(mut st: FdLiveState, pid: u32, fallback_pos: PosKey, sta
                 let mv: i32 = if rem < max_s - cur.count { rem } else { max_s - cur.count }
                 let next: FdStack = FdStack.new(cur.item_hash, cur.count + mv, cur.meta_id)
                 if marrow.WorldWrite.set_player_slot(pid, s, stack_to_handle(next)) {
+                    if track_open {
+                        let si: u64 = s.to_u64()
+                        st.pinv[si] = next
+                        st.pinv_guard[si] = PendingSlotWrite { expected: next, until_tick: st.server_tick + PENDING_SLOT_GUARD_TICKS }
+                    }
                     rem -= mv
                 }
             }
             s += 1u16
         }
-        // Pass 2: empty slots.
+        // Pass 2: empty slots (opaque slots are non-empty and skipped).
         s = 0u16
         while s < 36u16 && rem > 0i32 {
             let cur: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, s))
@@ -316,6 +377,11 @@ priv fn hk_give_or_drop(mut st: FdLiveState, pid: u32, fallback_pos: PosKey, sta
                 let mv: i32 = if rem < max_s { rem } else { max_s }
                 let next: FdStack = FdStack.new(stack.item_hash, mv, stack.meta_id)
                 if marrow.WorldWrite.set_player_slot(pid, s, stack_to_handle(next)) {
+                    if track_open {
+                        let si: u64 = s.to_u64()
+                        st.pinv[si] = next
+                        st.pinv_guard[si] = PendingSlotWrite { expected: next, until_tick: st.server_tick + PENDING_SLOT_GUARD_TICKS }
+                    }
                     rem -= mv
                 }
             }
@@ -351,8 +417,19 @@ priv fn hk_sync_pinv_from_host(mut st: FdLiveState, pid: u32, force: bool) needs
     let i: u64 = 0u64
     while i < PLAYER_INV_SLOTS {
         let host_s: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, i.to_u16()))
+        if !FdStack.is_empty(host_s)
+            && host_s.meta_id == 0u32
+            && st.cat.max_stack_by_hash.len() < 4096u64
+            && !st.cat.max_stack_by_hash.contains(host_s.item_hash)
+        {
+            if marrow.WorldRead.player_item_details(pid, i.to_u16()) is .Some(det) {
+                if det.max_stack >= 1u32 && det.max_stack <= 99u32 && det.max_stack != 64u32 {
+                    st.cat.max_stack_by_hash.insert(host_s.item_hash, det.max_stack.to_i32())
+                }
+            }
+        }
         let g: PendingSlotWrite = st.pinv_guard[i]
-        if !force && st.server_tick < g.until_tick {
+        if !force && !FdStack.is_opaque(host_s) && st.server_tick < g.until_tick {
             if host_s == g.expected {
                 st.pinv_guard[i] = hk_empty_guard()
                 st.pinv[i] = host_s
@@ -365,22 +442,301 @@ priv fn hk_sync_pinv_from_host(mut st: FdLiveState, pid: u32, force: bool) needs
     }
 }
 
-priv fn hk_flush_pinv_diff(mut st: FdLiveState, pid: u32, before: [FdStack; 36]) needs { marrow.WorldWrite } {
-    if pid == 0u32 {
-        return
+priv fn hk_write_pinv_slot(mut st: FdLiveState, pid: u32, idx: u64, val: FdStack) -> bool needs { marrow.WorldWrite } {
+    if pid == 0u32 || idx >= PLAYER_INV_SLOTS || FdStack.is_opaque(val) {
+        return false
     }
+    if marrow.WorldWrite.set_player_slot(pid, idx.to_u16(), stack_to_handle(val)) {
+        st.pinv[idx] = val
+        st.pinv_guard[idx] = PendingSlotWrite {
+            expected: val
+            until_tick: st.server_tick + PENDING_SLOT_GUARD_TICKS
+        }
+        return true
+    }
+    false
+}
+
+priv fn hk_try_insert_pinv_live(mut st: FdLiveState, pid: u32, stack: FdStack) -> i32 needs { marrow.WorldWrite } {
+    if FdStack.is_empty(stack) {
+        return 0i32
+    }
+    if pid == 0u32 || FdStack.is_opaque(stack) {
+        return stack.count
+    }
+    let rem: i32 = stack.count
+    let max_s: i32 = FdCatalog.max_stack(st.cat, stack.item_hash)
+    // Pass 1: merge into matching non-opaque slots.
     let i: u64 = 0u64
-    while i < PLAYER_INV_SLOTS {
-        if st.pinv[i] != before[i] {
-            if marrow.WorldWrite.set_player_slot(pid, i.to_u16(), stack_to_handle(st.pinv[i])) {
-                st.pinv_guard[i] = PendingSlotWrite {
-                    expected: st.pinv[i]
-                    until_tick: st.server_tick + PENDING_SLOT_GUARD_TICKS
-                }
+    while i < PLAYER_INV_SLOTS && rem > 0i32 {
+        let cur: FdStack = st.pinv[i]
+        if FdStack.same_item_meta(cur, stack) && cur.count < max_s {
+            let space: i32 = max_s - cur.count
+            let mv: i32 = if rem < space { rem } else { space }
+            let next: FdStack = FdStack.new(cur.item_hash, cur.count + mv, cur.meta_id)
+            if hk_write_pinv_slot(mut st, pid, i, next) {
+                rem -= mv
             }
         }
         i += 1u64
     }
+    // Pass 2: fill empty slots (opaque slots are non-empty and skipped).
+    i = 0u64
+    while i < PLAYER_INV_SLOTS && rem > 0i32 {
+        if FdStack.is_empty(st.pinv[i]) {
+            let mv: i32 = if rem < max_s { rem } else { max_s }
+            let next: FdStack = FdStack.new(stack.item_hash, mv, stack.meta_id)
+            if hk_write_pinv_slot(mut st, pid, i, next) {
+                rem -= mv
+            }
+        }
+        i += 1u64
+    }
+    rem
+}
+
+// Swaps two distinct non-opaque player inventory slots without ever duplicating a stack on the host.
+// Clears the source slot first so a mid-swap write failure can only leave an item in hand to restore or drop.
+priv fn hk_commit_pinv_swap(
+    mut st: FdLiveState,
+    pid: u32,
+    pos: PosKey,
+    a: u64,
+    b: u64,
+    x: FdStack,
+    y: FdStack,
+) -> bool needs { marrow.WorldWrite } {
+    if a >= PLAYER_INV_SLOTS || b >= PLAYER_INV_SLOTS || a == b || x == y {
+        return false
+    }
+    if FdStack.is_opaque(x) || FdStack.is_opaque(y) {
+        return false
+    }
+    if FdStack.is_empty(y) {
+        if !hk_write_pinv_slot(mut st, pid, a, FdStack.empty()) {
+            return false
+        }
+        if !hk_write_pinv_slot(mut st, pid, b, x) {
+            if !hk_write_pinv_slot(mut st, pid, a, x) {
+                hk_drop_at(mut st, pos, x, 0.7)
+            }
+        }
+        return true
+    }
+    if FdStack.is_empty(x) {
+        if !hk_write_pinv_slot(mut st, pid, b, FdStack.empty()) {
+            return false
+        }
+        if !hk_write_pinv_slot(mut st, pid, a, y) {
+            if !hk_write_pinv_slot(mut st, pid, b, y) {
+                hk_drop_at(mut st, pos, y, 0.7)
+            }
+        }
+        return true
+    }
+    if !hk_write_pinv_slot(mut st, pid, a, FdStack.empty()) {
+        return false
+    }
+    if !hk_write_pinv_slot(mut st, pid, b, x) {
+        if !hk_write_pinv_slot(mut st, pid, a, x) {
+            hk_drop_at(mut st, pos, x, 0.7)
+        }
+        return true
+    }
+    if !hk_write_pinv_slot(mut st, pid, a, y) {
+        hk_drop_at(mut st, pos, y, 0.7)
+    }
+    true
+}
+
+// Commits a staged `apply_slot_click` against `WorldWrite.set_player_slot`, preserving exact item
+// conservation even when any subset of host slot writes fails (ring full, fault, or host rejection).
+// Returns `(committed, took_pot_output)`.
+priv fn hk_commit_slot_click(
+    mut st: FdLiveState,
+    pid: u32,
+    pos: PosKey,
+    before_pinv: [FdStack; 36],
+    staged_pinv: [FdStack; 36],
+    before_carried: FdStack,
+    staged_carried: FdStack,
+    before_cont: [FdStack],
+    mut staged_cont: [FdStack],
+    sidx: u64,
+    action: u8,
+    arg: u8,
+    out: ClickOutcome,
+) -> (bool, bool) needs { marrow.WorldWrite } {
+    let diff_count: u64 = 0u64
+    let only_idx: u64 = 0u64
+    let i: u64 = 0u64
+    while i < PLAYER_INV_SLOTS {
+        if staged_pinv[i] != before_pinv[i] {
+            only_idx = i
+            diff_count += 1u64
+        }
+        i += 1u64
+    }
+    if diff_count == 0u64 {
+        st.carried = staged_carried
+        if !FdStack.is_empty(out.dropped) {
+            hk_drop_at(mut st, pos, out.dropped, 0.7)
+        }
+        return (true, out.took_pot_output)
+    }
+    if diff_count == 1u64 {
+        if !hk_write_pinv_slot(mut st, pid, only_idx, staged_pinv[only_idx]) {
+            return (false, false)
+        }
+        st.carried = staged_carried
+        if !FdStack.is_empty(out.dropped) {
+            hk_drop_at(mut st, pos, out.dropped, 0.7)
+        }
+        return (true, out.took_pot_output)
+    }
+
+    let eff_act: u8 = if action == ACT_PICKUP_MATCHING && FdStack.is_empty(before_carried) {
+        ACT_PICKUP_ALL
+    } else {
+        action
+    }
+    let clen: u64 = staged_cont.len()
+    if eff_act == ACT_QUICK_MOVE && sidx < clen {
+        let src_before: FdStack = before_cont[sidx]
+        let moved_ok: i32 = 0i32
+        i = 0u64
+        while i < PLAYER_INV_SLOTS {
+            if staged_pinv[i] != before_pinv[i] {
+                let delta: i32 = staged_pinv[i].count - before_pinv[i].count
+                if delta > 0i32 && hk_write_pinv_slot(mut st, pid, i, staged_pinv[i]) {
+                    moved_ok += delta
+                }
+            }
+            i += 1u64
+        }
+        if moved_ok <= 0i32 {
+            return (false, false)
+        }
+        staged_cont[sidx] = FdStack.new(src_before.item_hash, src_before.count - moved_ok, src_before.meta_id)
+        return (true, out.took_pot_output)
+    }
+    if eff_act == ACT_PICKUP_MATCHING {
+        let failed_take: i32 = 0i32
+        i = 0u64
+        while i < PLAYER_INV_SLOTS {
+            if staged_pinv[i] != before_pinv[i] {
+                let delta: i32 = before_pinv[i].count - staged_pinv[i].count
+                if delta > 0i32 && !hk_write_pinv_slot(mut st, pid, i, staged_pinv[i]) {
+                    failed_take += delta
+                }
+            }
+            i += 1u64
+        }
+        let final_cnt: i32 = staged_carried.count - failed_take
+        if final_cnt <= before_carried.count {
+            return (false, false)
+        }
+        st.carried = FdStack.new(before_carried.item_hash, final_cnt, before_carried.meta_id)
+        return (true, out.took_pot_output)
+    }
+    if eff_act == ACT_HOTBAR_SWAP && diff_count == 2u64 && sidx >= clen && arg < 9u8 {
+        let a: u64 = sidx - clen
+        let b: u64 = arg.to_u64()
+        let ok: bool = hk_commit_pinv_swap(mut st, pid, pos, a, b, before_pinv[a], before_pinv[b])
+        return (ok, false)
+    }
+    (false, false)
+}
+
+// Commits a pre-validated Cooking Pot recipe fill one accepted `set_player_slot` write at a time
+// so a mid-fill host rejection or full command ring never duplicates or voids ingredients.
+priv fn hk_commit_recipe_fill(mut st: FdLiveState, pid: u32, pi: u64, recipe_idx: u32) -> bool needs { marrow.WorldWrite } {
+    let ri: u64 = recipe_idx.to_u64()
+    if ri >= st.rb.cooking.len() || pi >= st.world.pots.len() {
+        return false
+    }
+    let pot: CookingPotState = st.world.pots[pi]
+    let changed: bool = false
+    let all_cleared: bool = true
+    let i: u64 = 0u64
+    while i < POT_INPUT_SLOTS {
+        let cur: FdStack = pot.slots[i]
+        if !FdStack.is_empty(cur) {
+            let rem: i32 = hk_try_insert_pinv_live(mut st, pid, cur)
+            if rem < cur.count {
+                pot.slots[i] = FdStack.new(cur.item_hash, rem, cur.meta_id)
+                changed = true
+            }
+            if rem > 0i32 {
+                all_cleared = false
+                break
+            }
+        }
+        i += 1u64
+    }
+    if all_cleared {
+        let n: u64 = st.rb.cooking[ri].ing_count.to_u64()
+        let done: [bool; 6] = [false; 6]
+        let all_placed: bool = true
+        let step: u64 = 0u64
+        while step < n {
+            let best: u64 = 6u64
+            let best_len: u32 = std.u32.MAX
+            let k: u64 = 0u64
+            while k < n {
+                if !done[k] && st.rb.cooking[ri].ings[k].len < best_len {
+                    best_len = st.rb.cooking[ri].ings[k].len
+                    best = k
+                }
+                k += 1u64
+            }
+            if best >= n {
+                all_placed = false
+                break
+            }
+            done[best] = true
+            let found: bool = false
+            let s: u64 = 0u64
+            while s < PLAYER_INV_SLOTS {
+                let cur: FdStack = st.pinv[s]
+                if !FdStack.is_empty(cur) && !FdStack.is_opaque(cur) && cooking_ing_matches(st.rb, recipe_idx, best, cur.item_hash) {
+                    let next: FdStack = FdStack.new(cur.item_hash, cur.count - 1i32, cur.meta_id)
+                    if hk_write_pinv_slot(mut st, pid, s, next) {
+                        pot.slots[best] = FdStack.new(cur.item_hash, 1i32, cur.meta_id)
+                        changed = true
+                        found = true
+                        break
+                    }
+                }
+                s += 1u64
+            }
+            if !found {
+                all_placed = false
+                break
+            }
+            step += 1u64
+        }
+        let req_c: u64 = st.rb.cooking[ri].container_hash
+        if all_placed && req_c != 0u64 && FdStack.is_empty(pot.slots[POT_SLOT_CONTAINER]) {
+            let s: u64 = 0u64
+            while s < PLAYER_INV_SLOTS {
+                let cur: FdStack = st.pinv[s]
+                if !FdStack.is_empty(cur) && !FdStack.is_opaque(cur) && cur.item_hash == req_c {
+                    let next: FdStack = FdStack.new(cur.item_hash, cur.count - 1i32, cur.meta_id)
+                    if hk_write_pinv_slot(mut st, pid, s, next) {
+                        pot.slots[POT_SLOT_CONTAINER] = FdStack.new(cur.item_hash, 1i32, cur.meta_id)
+                        changed = true
+                        break
+                    }
+                }
+                s += 1u64
+            }
+        }
+    }
+    if changed {
+        st.world.pots[pi] = pot
+    }
+    changed
 }
 
 priv fn hk_sync_stove_blockstate(s: StoveState) needs { marrow.WorldRead, marrow.WorldWrite } {
@@ -510,11 +866,12 @@ priv fn hk_close_active_screen_server(mut st: FdLiveState) needs { marrow.WorldR
     st.carried = FdStack.empty()
     if !FdStack.is_empty(carried) {
         hk_sync_pinv_from_host(mut st, pid, false)
-        let before: [FdStack; 36] = st.pinv
-        let rem: i32 = insert_into_slots(mut st.pinv, st.cat, carried)
-        hk_flush_pinv_diff(mut st, pid, before)
+        let rem: i32 = hk_try_insert_pinv_live(mut st, pid, carried)
         if rem > 0i32 {
             hk_drop_at(mut st, pos, FdStack.new(carried.item_hash, rem, carried.meta_id), 0.7)
+            if st.pending_drops_dirty {
+                marrow.Save.mark_dirty()
+            }
         }
     }
     if sid == SCREEN_CABINET {
@@ -597,33 +954,39 @@ priv fn hk_handle_c2s(mut st: FdLiveState, sender_id: u32, pkt: FdC2s) needs { m
             let pid: u32 = st.active_player
             hk_sync_pinv_from_host(mut st, pid, false)
             let before: [FdStack; 36] = st.pinv
+            let staged_pinv: [FdStack; 36] = before
+            let before_carried: FdStack = st.carried
+            let staged_carried: FdStack = before_carried
             if screen_id == SCREEN_COOKING_POT {
                 let .Some(pi) = FdWorld.find_pot(st.world, pos) else {
                     hk_close_active_screen_server(mut st)
                     return
                 }
                 let pot: CookingPotState = st.world.pots[pi]
-                let carried: FdStack = st.carried
+                let before_cont: [FdStack; 9] = pot.slots
                 let out: ClickOutcome = apply_slot_click(
-                    mut pot.slots, mut st.pinv, mut carried, st.cat,
+                    mut pot.slots, mut staged_pinv, mut staged_carried, st.cat,
                     true, pot.meal_container, slot_idx.to_u64(), action, arg, is_creative,
                 )
                 if out.changed {
-                    st.carried = carried
-                    if out.took_pot_output {
-                        let xp: i32 = pot_take_xp(mut pot, mut st.rng)
-                        if xp > 0i32 {
-                            ft_spawn_xp_at(pos, xp)
+                    let (committed, took_out) = hk_commit_slot_click(
+                        mut st, pid, pos, before, staged_pinv, before_carried, staged_carried,
+                        before_cont, mut pot.slots, slot_idx.to_u64(), action, arg, out,
+                    )
+                    if committed {
+                        if took_out {
+                            let xp: i32 = pot_take_xp(mut pot, mut st.rng)
+                            if xp > 0i32 {
+                                ft_spawn_xp_at(pos, xp)
+                            }
                         }
+                        st.world.pots[pi] = pot
+                        ft_sync_pot_comparator(st.cat, pot)
+                        st.dirty = true
+                        marrow.Save.mark_dirty()
+                    } else if st.pending_drops_dirty {
+                        marrow.Save.mark_dirty()
                     }
-                    st.world.pots[pi] = pot
-                    ft_sync_pot_comparator(st.cat, pot)
-                    hk_flush_pinv_diff(mut st, pid, before)
-                    if !FdStack.is_empty(out.dropped) {
-                        hk_drop_at(mut st, pos, out.dropped, 0.7)
-                    }
-                    st.dirty = true
-                    marrow.Save.mark_dirty()
                 }
             } else {
                 let .Some(ci) = FdWorld.find_container(st.world, pos) else {
@@ -631,21 +994,24 @@ priv fn hk_handle_c2s(mut st: FdLiveState, sender_id: u32, pkt: FdC2s) needs { m
                     return
                 }
                 let c: Container27State = st.world.containers[ci]
-                let carried: FdStack = st.carried
+                let before_cont: [FdStack; 27] = c.slots
                 let out: ClickOutcome = apply_slot_click(
-                    mut c.slots, mut st.pinv, mut carried, st.cat,
+                    mut c.slots, mut staged_pinv, mut staged_carried, st.cat,
                     false, 0u64, slot_idx.to_u64(), action, arg, is_creative,
                 )
                 if out.changed {
-                    st.carried = carried
-                    st.world.containers[ci] = c
-                    ft_sync_c27_comparator(st.cat, c)
-                    hk_flush_pinv_diff(mut st, pid, before)
-                    if !FdStack.is_empty(out.dropped) {
-                        hk_drop_at(mut st, pos, out.dropped, 0.7)
+                    let (committed, _) = hk_commit_slot_click(
+                        mut st, pid, pos, before, staged_pinv, before_carried, staged_carried,
+                        before_cont, mut c.slots, slot_idx.to_u64(), action, arg, out,
+                    )
+                    if committed {
+                        st.world.containers[ci] = c
+                        ft_sync_c27_comparator(st.cat, c)
+                        st.dirty = true
+                        marrow.Save.mark_dirty()
+                    } else if st.pending_drops_dirty {
+                        marrow.Save.mark_dirty()
                     }
-                    st.dirty = true
-                    marrow.Save.mark_dirty()
                 }
             }
         }
@@ -659,14 +1025,14 @@ priv fn hk_handle_c2s(mut st: FdLiveState, sender_id: u32, pkt: FdC2s) needs { m
             }
             let pid: u32 = st.active_player
             hk_sync_pinv_from_host(mut st, pid, false)
-            let before: [FdStack; 36] = st.pinv
-            let pot: CookingPotState = st.world.pots[pi]
-            if fill_cooking_pot_recipe(mut pot, mut st.pinv, st.rb, st.cat, recipe_idx.to_u32()) {
-                st.world.pots[pi] = pot
-                ft_sync_pot_comparator(st.cat, pot)
-                hk_flush_pinv_diff(mut st, pid, before)
-                st.dirty = true
-                marrow.Save.mark_dirty()
+            let check_pot: CookingPotState = st.world.pots[pi]
+            let check_pinv: [FdStack; 36] = st.pinv
+            if fill_cooking_pot_recipe(mut check_pot, mut check_pinv, st.rb, st.cat, recipe_idx.to_u32()) {
+                if hk_commit_recipe_fill(mut st, pid, pi, recipe_idx.to_u32()) {
+                    ft_sync_pot_comparator(st.cat, st.world.pots[pi])
+                    st.dirty = true
+                    marrow.Save.mark_dirty()
+                }
             }
         }
         .FlipSkillet => {
@@ -713,6 +1079,66 @@ priv fn hk_save_world_now(mut st: FdLiveState) -> bool needs { marrow.Core, marr
     } else {
         marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: save_blob failed (${blob.len()} B)")
         false
+    }
+}
+
+priv fn hk_save_pending_drops_now(mut st: FdLiveState) -> bool needs { marrow.Core, marrow.Save } {
+    if st.pending_drops_load_failed {
+        marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: skipping pending-drops save because last load failed")
+        return false
+    }
+    if st.pending_drops.is_empty() && !st.pending_drops_on_disk {
+        st.pending_drops_dirty = false
+        return true
+    }
+    let blob: Vec<u8> = encode_pending_drops(st.pending_drops.view_of())
+    if marrow.Save.save_blob(FD_SAVE_KEY_PENDING_DROPS, blob.view_of()) {
+        st.pending_drops_dirty = false
+        st.pending_drops_on_disk = !st.pending_drops.is_empty()
+        true
+    } else {
+        marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: pending-drops save_blob failed (${blob.len()} B)")
+        false
+    }
+}
+
+priv fn hk_load_pending_drops_now(mut st: FdLiveState) needs { marrow.Core, marrow.Save } {
+    st.pending_drops.clear()
+    st.pending_drops_dirty = false
+    st.pending_drops_on_disk = false
+    st.pending_drops_load_failed = false
+    let probe: [u8; 0] = []
+    let len_rc: i64 = marrow.Save.load_blob(FD_SAVE_KEY_PENDING_DROPS, mut probe)
+    if len_rc == -1i64 {
+        return
+    }
+    if len_rc < 0i64 || len_rc.to_u64() > MAX_SAVE_BYTES {
+        st.pending_drops_load_failed = true
+        marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: pending-drops save probe failed (rc=${len_rc})")
+        return
+    }
+    let n: u64 = len_rc.to_u64()
+    let buf: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        buf.push(0u8)
+        i += 1u64
+    }
+    let got: i64 = marrow.Save.load_blob(FD_SAVE_KEY_PENDING_DROPS, mut buf.items.slice_mut(0u64, n))
+    if got != len_rc {
+        st.pending_drops_load_failed = true
+        marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: pending-drops read mismatch (${got} vs ${len_rc})")
+        return
+    }
+    match decode_pending_drops(buf.view_of()) {
+        .Some(list) => {
+            st.pending_drops_on_disk = !list.is_empty()
+            st.pending_drops = move list
+        }
+        .None => {
+            st.pending_drops_load_failed = true
+            marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: corrupt FDDP pending-drops blob rejected")
+        }
     }
 }
 
@@ -768,7 +1194,7 @@ priv fn hk_tick_basket_suction(mut st: FdLiveState, ci: u64) needs { marrow.Worl
             if info.type_hash == item_ent_h && (info.flags & marrow.ENTITY_FLAG_DEAD) == 0u32 {
                 let sh: marrow.StackHandle = marrow.WorldRead.entity_item(eid, 0u8)
                 let stack: FdStack = stack_from_handle(sh)
-                if !FdStack.is_empty(stack) {
+                if !FdStack.is_empty(stack) && !FdStack.is_opaque(stack) {
                     let fit: i32 = count_fit_in_slots(c.slots, st.cat, stack)
                     if fit > 0i32 {
                         let taken: FdStack = stack_from_handle(marrow.WorldWrite.entity_item_take(eid, fit.to_u32()))
@@ -974,6 +1400,9 @@ pub fn on_shutdown() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, m
         if sl[0u64].dirty {
             let _: bool = hk_save_world_now(mut sl[0u64])
         }
+        if sl[0u64].pending_drops_dirty {
+            let _: bool = hk_save_pending_drops_now(mut sl[0u64])
+        }
         hk_unregister_all_ports(sl[0u64].world)
         hk_clear_ui_only(mut sl[0u64])
         hk_release(move lease)
@@ -1027,6 +1456,9 @@ pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
         hk_close_active_screen_server(mut sl[0u64])
     }
     hk_flush_pending_drops(mut sl[0u64])
+    if sl[0u64].pending_drops_dirty {
+        marrow.Save.mark_dirty()
+    }
 
     // 2. Validate open screen reach / alive state and refresh player inventory mirror.
     if sl[0u64].active_screen != SCREEN_NONE {
@@ -1292,7 +1724,8 @@ pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
         let slot: u16 = hk_held_slot(pid, ev)
         let fa: u32 = hk_player_enchant_level(pid, slot, mc_hash("fire_aspect"))
         let fa8: u8 = if fa > 255u32 { 255u8 } else { fa.to_u8() }
-        let sk: SkilletState = SkilletState.new(pos, facing, ev.meta_id, fa8)
+        let sk_mid: u32 = if ev.meta_id == FD_META_INVALID { 0u32 } else { ev.meta_id }
+        let sk: SkilletState = SkilletState.new(pos, facing, sk_mid, fa8)
         sk.heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
         let below: str = hk_block_state_name_at(pos.dim, pos.x, pos.y - 1i32, pos.z)
         if is_tray_heat_source_state_name(below) {
@@ -1492,16 +1925,18 @@ pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWr
         if s.lit {
             let tk: u8 = FdCatalog.tool_of(sl[0u64].cat, held_h)
             if tk == TOOL_SHOVEL || held_h == mc_hash("water_bucket") {
+                if held_h == mc_hash("water_bucket") && !is_creative {
+                    if FdStack.is_opaque(held_stack) || !marrow.WorldWrite.set_player_slot(pid, hslot, stack_to_handle(FdStack.new(mc_hash("bucket"), 1i32, 0u32))) {
+                        return
+                    }
+                } else if tk == TOOL_SHOVEL && !is_creative {
+                    let _ = marrow.WorldWrite.damage_player_item(pid, hslot, 1u32)
+                }
                 s.lit = false
                 sl[0u64].world.stoves[si] = s
                 hk_sync_stove_blockstate(s)
                 hk_play_sound(mc_hash("block.fire.extinguish"), pos, 1.0f32, 1.0f32)
                 ft_spawn_simple_particle(pos.dim, mc_hash("campfire_cosy_smoke"), pos.x.to_f64() + 0.5, pos.y.to_f64() + 1.05, pos.z.to_f64() + 0.5, 0.25, 0.1, 0.25, 0.02f32, 6u32)
-                if held_h == mc_hash("water_bucket") && !is_creative {
-                    let _: bool = marrow.WorldWrite.set_player_slot(pid, hslot, stack_to_handle(FdStack.new(mc_hash("bucket"), 1i32, 0u32)))
-                } else if tk == TOOL_SHOVEL && !is_creative {
-                    let _ = marrow.WorldWrite.damage_player_item(pid, hslot, 1u32)
-                }
                 sl[0u64].dirty = true
                 marrow.Save.mark_dirty()
                 marrow.Core.cancel_event()
@@ -1642,7 +2077,7 @@ pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWr
         }
         let cb: CuttingBoardState = sl[0u64].world.boards[bi]
         if FdStack.is_empty(cb.stored) {
-            if !FdStack.is_empty(held_stack) {
+            if !FdStack.is_empty(held_stack) && !FdStack.is_opaque(held_stack) {
                 let tk: u8 = FdCatalog.tool_of(sl[0u64].cat, held_h)
                 let carve: bool = sneaking && tk != TOOL_NONE
                 let take: i32 = 1i32
@@ -2103,6 +2538,9 @@ priv fn hk_try_start_held_skillet(mut st: FdLiveState, pid: u32, hand: u8, hslot
         let _: bool = marrow.WorldWrite.send_player_message(pid, marrow.MSG_KIND_ACTIONBAR, "Use your other hand to hold ingredients!")
         return false
     }
+    if FdStack.is_opaque(other) {
+        return false
+    }
     let .Some(rec) = match_campfire_recipe(st.rb, other.item_hash) else {
         let _: bool = marrow.WorldWrite.send_player_message(pid, marrow.MSG_KIND_ACTIONBAR, "Use your other hand to hold ingredients!")
         return false
@@ -2226,6 +2664,9 @@ pub fn on_item_action() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
             let eye_h: f32 = marrow.WorldRead.player_eye_height(pid) ?? marrow.DEFAULT_PLAYER_EYE_HEIGHT
             let spawn_pos: marrow.Vec3d = marrow.Vec3d { x: ppos.x, y: ppos.y + eye_h.to_f64() - 0.1, z: ppos.z }
             if hk_consume_held(pid, hslot, ih, 1i32, is_creative) {
+                if hslot.to_u64() < PLAYER_INV_SLOTS && sl[0u64].active_player == pid {
+                    sl[0u64].pinv_guard[hslot.to_u64()] = hk_empty_guard()
+                }
                 let _: bool = marrow.WorldWrite.spawn_projectile(def_id, pid, ev.dim, spawn_pos, yaw, pitch, 1.5f32, 1.0f32)
                 let sp: f32 = 0.4f32 / (sl[0u64].rng.next_f32() * 0.4f32 + 0.8f32)
                 marrow.WorldWrite.play_sound(fd_hash("entity.rotten_tomato.throw"), 0u64, ev.dim, ppos, 0.5f32, sp, 0u16)
@@ -2269,7 +2710,7 @@ pub fn on_item_action() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
         if FdStack.is_empty(cb.stored) {
             let hs: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, hslot))
             let mid: u32 = if hs.item_hash == ih { hs.meta_id } else { ev.meta_id }
-            if hk_consume_held(pid, hslot, ih, 1i32, is_creative) {
+            if mid != FD_META_INVALID && hk_consume_held(pid, hslot, ih, 1i32, is_creative) {
                 cb.stored = FdStack.new(ih, 1i32, mid)
                 cb.is_carved = true
                 sl[0u64].world.boards[bi] = cb
@@ -2389,8 +2830,13 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
     let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
     hk_unregister_all_ports(sl[0u64].world)
     hk_clear_ui_only(mut sl[0u64])
+    sl[0u64].prev_esc_down = false
+    sl[0u64].prev_e_down = false
+    sl[0u64].prev_attack_down = false
+    sl[0u64].c2s_this_tick = 0u32
     sl[0u64].biome_buckets.clear()
     sl[0u64].held_skillets.clear()
+    hk_load_pending_drops_now(mut sl[0u64])
     sl[0u64].cfg = load_fd_config()
     ft_apply_vanilla_item_defaults(sl[0u64].cfg)
     sl[0u64].defaults_applied = true
@@ -2466,6 +2912,9 @@ pub fn on_world_save() needs { marrow.Core, marrow.Save } {
     if sl[0u64].dirty {
         let _: bool = hk_save_world_now(mut sl[0u64])
     }
+    if sl[0u64].pending_drops_dirty {
+        let _: bool = hk_save_pending_drops_now(mut sl[0u64])
+    }
 }
 
 /// Player join hook (`HOOK_PLAYER_JOIN`).
@@ -2486,6 +2935,9 @@ pub fn on_player_leave() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrit
         if ft_find_held_skillet(sl[0u64].held_skillets.view_of(), ev.player_id) is .Some(idx) {
             ft_refund_held_skillet(mut sl[0u64], idx)
         }
+    }
+    if sl[0u64].pending_drops_dirty {
+        marrow.Save.mark_dirty()
     }
 }
 

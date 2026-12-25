@@ -34,6 +34,12 @@ pub const SAVE_MAGIC: u32 = 0x5653_4446u32
 pub const SAVE_VERSION: u32 = 1u32
 /// Save blob header byte size.
 pub const SAVE_HEADER_BYTES: u64 = 24u64
+/// Maximum queued deferred world drops retained when `WorldWrite.drop_item` fails.
+pub const MAX_PENDING_DROPS: u64 = 4096u64
+/// Deferred world-drop save blob magic (`"FDDP"` little-endian).
+pub const DROPS_SAVE_MAGIC: u32 = 0x5044_4446u32
+/// Deferred world-drop save blob format version.
+pub const DROPS_SAVE_VERSION: u32 = 1u32
 /// Network packet magic (`"FD"`).
 pub const NET_MAGIC: u16 = 0x4446u16
 /// Network packet protocol version.
@@ -119,7 +125,7 @@ pub fn StoveState.is_empty(s: StoveState) -> bool {
 
 /// Attempts to place 1 cookable item onto the first empty Stove slot.
 pub fn stove_add_item(mut s: StoveState, rb: FdRecipeBook, item: FdStack) -> bool {
-    if FdStack.is_empty(item) {
+    if FdStack.is_empty(item) || FdStack.is_opaque(item) {
         return false
     }
     let .Some(rec) = match_campfire_recipe(rb, item.item_hash) else {
@@ -449,7 +455,7 @@ pub fn SkilletState.new(pos: PosKey, facing: u8, skillet_meta_id: u32, fire_aspe
 
 /// Adds as many items as fit from `item` into the Skillet, returning the count accepted.
 pub fn skillet_add_stack(mut sk: SkilletState, rb: FdRecipeBook, cat: FdCatalog, item: FdStack) -> i32 {
-    if FdStack.is_empty(item) || sk.waterlogged {
+    if FdStack.is_empty(item) || FdStack.is_opaque(item) || sk.waterlogged {
         return 0i32
     }
     let .Some(rec) = match_campfire_recipe(rb, item.item_hash) else {
@@ -598,6 +604,9 @@ pub fn insert_into_slots(mut slots: [FdStack], cat: FdCatalog, stack: FdStack) -
     if FdStack.is_empty(stack) {
         return 0i32
     }
+    if FdStack.is_opaque(stack) {
+        return stack.count
+    }
     let rem: i32 = stack.count
     let max_s: i32 = FdCatalog.max_stack(cat, stack.item_hash)
     // Pass 1: merge into existing matching stacks.
@@ -627,7 +636,7 @@ pub fn insert_into_slots(mut slots: [FdStack], cat: FdCatalog, stack: FdStack) -
 
 /// Returns how many items of `stack` would fit in `slots` without mutating it.
 pub fn count_fit_in_slots(slots: [FdStack], cat: FdCatalog, stack: FdStack) -> i32 {
-    if FdStack.is_empty(stack) {
+    if FdStack.is_empty(stack) || FdStack.is_opaque(stack) {
         return 0i32
     }
     let max_s: i32 = FdCatalog.max_stack(cat, stack.item_hash)
@@ -1151,6 +1160,9 @@ pub fn apply_slot_click(
     let can_out: bool = slot_can_take(is_pot, slot_idx)
     let is_pot_out: bool = is_pot && slot_idx == POT_SLOT_OUTPUT
     let cur: FdStack = slot_get(cont, pinv, slot_idx)
+    if FdStack.is_opaque(cur) || FdStack.is_opaque(carried) {
+        return click_none()
+    }
 
     // Normalize rapid double-click with empty cursor to PickupAll so merge-then-pickup is never swallowed.
     let eff_act: u8 = if action == ACT_PICKUP_MATCHING && FdStack.is_empty(carried) {
@@ -1293,6 +1305,9 @@ pub fn apply_slot_click(
             return click_none()
         }
         let hb: FdStack = pinv[hb_idx]
+        if FdStack.is_opaque(hb) || cur == hb {
+            return click_none()
+        }
         if FdStack.is_empty(cur) && FdStack.is_empty(hb) {
             return click_none()
         }
@@ -1384,14 +1399,18 @@ pub fn can_fill_cooking_recipe(rb: FdRecipeBook, recipe_idx: u32, pot: CookingPo
     let avail_c: [i32; 42] = [0i32; 42]
     let i: u64 = 0u64
     while i < 6u64 {
-        avail_h[i] = pot.slots[i].item_hash
-        avail_c[i] = pot.slots[i].count
+        if !FdStack.is_opaque(pot.slots[i]) {
+            avail_h[i] = pot.slots[i].item_hash
+            avail_c[i] = pot.slots[i].count
+        }
         i += 1u64
     }
     i = 0u64
     while i < 36u64 {
-        avail_h[6u64 + i] = pinv[i].item_hash
-        avail_c[6u64 + i] = pinv[i].count
+        if !FdStack.is_opaque(pinv[i]) {
+            avail_h[6u64 + i] = pinv[i].item_hash
+            avail_c[6u64 + i] = pinv[i].count
+        }
         i += 1u64
     }
     // Greedy from most-constrained ingredient (smallest span.len) to least-constrained.
@@ -1473,7 +1492,7 @@ pub fn fill_cooking_pot_recipe(
         let s: u64 = 0u64
         while s < PLAYER_INV_SLOTS {
             let st: FdStack = staged_inv[s]
-            if !FdStack.is_empty(st) && cooking_ing_matches(rb, recipe_idx, best, st.item_hash) {
+            if !FdStack.is_empty(st) && !FdStack.is_opaque(st) && cooking_ing_matches(rb, recipe_idx, best, st.item_hash) {
                 staged_in[best] = FdStack.new(st.item_hash, 1i32, st.meta_id)
                 staged_inv[s] = FdStack.new(st.item_hash, st.count - 1i32, st.meta_id)
                 found = true
@@ -1491,7 +1510,7 @@ pub fn fill_cooking_pot_recipe(
         let s: u64 = 0u64
         while s < PLAYER_INV_SLOTS {
             let st: FdStack = staged_inv[s]
-            if !FdStack.is_empty(st) && st.item_hash == req_c {
+            if !FdStack.is_empty(st) && !FdStack.is_opaque(st) && st.item_hash == req_c {
                 staged_cont = FdStack.new(st.item_hash, 1i32, st.meta_id)
                 staged_inv[s] = FdStack.new(st.item_hash, st.count - 1i32, st.meta_id)
                 break
@@ -1893,6 +1912,81 @@ pub fn decode_world_save(raw: [u8]) -> Option<FdWorld> {
     .Some(move w)
 }
 
+/// Encodes queued deferred world drops into a checksummed `FDDP` v1 binary blob.
+pub fn encode_pending_drops(drops: [(PosKey, FdStack)]) -> Vec<u8> {
+    let valid: u32 = 0u32
+    let i: u64 = 0u64
+    while i < drops.len() && valid.to_u64() < MAX_PENDING_DROPS {
+        let (_, s) = drops[i]
+        if !FdStack.is_empty(s) && !FdStack.is_opaque(s) && s.count <= 99i32 {
+            valid += 1u32
+        }
+        i += 1u64
+    }
+    let p: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4u64 + valid.to_u64() * 32u64)
+    p.push_u32_le(valid)
+    let written: u32 = 0u32
+    i = 0u64
+    while i < drops.len() && written < valid {
+        let (pos, s) = drops[i]
+        if !FdStack.is_empty(s) && !FdStack.is_opaque(s) && s.count <= 99i32 {
+            sv_put_pos(mut p, pos)
+            sv_put_stack(mut p, s)
+            written += 1u32
+        }
+        i += 1u64
+    }
+    let pv: [u8] = p.view_of()
+    let csum: u64 = prim.id_hash_full(pv)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(SAVE_HEADER_BYTES + pv.len())
+    out.push_u32_le(DROPS_SAVE_MAGIC)
+    out.push_u32_le(DROPS_SAVE_VERSION)
+    out.push_u32_le(pv.len().to_u32())
+    out.push_u32_le(0u32)
+    out.push_u64_le(csum)
+    out.push_bytes(pv)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Decodes and validates an `FDDP` v1 deferred world-drop blob, returning `.None` on corruption.
+pub fn decode_pending_drops(raw: [u8]) -> Option<Vec<(PosKey, FdStack)>> {
+    if raw.len() < SAVE_HEADER_BYTES {
+        return .None
+    }
+    if wire.get_u32_le(raw, 0u64) != DROPS_SAVE_MAGIC || wire.get_u32_le(raw, 4u64) != DROPS_SAVE_VERSION {
+        return .None
+    }
+    let plen: u64 = wire.get_u32_le(raw, 8u64).to_u64()
+    if wire.get_u32_le(raw, 12u64) != 0u32 || SAVE_HEADER_BYTES + plen != raw.len() {
+        return .None
+    }
+    let expected: u64 = wire.get_u64_le(raw, 16u64)
+    let src: [u8] = raw[SAVE_HEADER_BYTES..raw.len()]
+    if prim.id_hash_full(src) != expected {
+        return .None
+    }
+    let at: u64 = 0u64
+    let .Some(count) = sv_get_u32(src, mut at) else { return .None }
+    if count.to_u64() > MAX_PENDING_DROPS {
+        return .None
+    }
+    let out: Vec<(PosKey, FdStack)> = Vec.with_capacity<(PosKey, FdStack)>(count.to_u64())
+    let i: u32 = 0u32
+    while i < count {
+        let .Some(pos) = sv_get_pos(src, mut at) else { return .None }
+        let .Some(st) = sv_get_stack(src, mut at) else { return .None }
+        if FdStack.is_empty(st) || FdStack.is_opaque(st) {
+            return .None
+        }
+        out.push((pos, st))
+        i += 1u32
+    }
+    if at != src.len() {
+        return .None
+    }
+    .Some(move out)
+}
+
 // ---------------------------------------------------------------------------
 // Bounded, fail-closed C2S / S2C packet codecs
 // ---------------------------------------------------------------------------
@@ -2292,6 +2386,7 @@ pub fn eval_dough_craft(slots: [marrow.StackHandle]) -> Option<marrow.CraftOutpu
     while i < slots.len() {
         let s: FdStack = stack_from_handle(slots[i])
         if !FdStack.is_empty(s) {
+            if FdStack.is_opaque(s) { return .None }
             if s.item_hash == wheat_h {
                 if has_wheat { return .None }
                 has_wheat = true
@@ -2332,7 +2427,7 @@ pub fn eval_crate_recipe(width: u8, height: u8, slots: [marrow.StackHandle], cro
     let i: u64 = 0u64
     while i < 9u64 {
         let s: FdStack = stack_from_handle(slots[i])
-        if s.item_hash != crop_hash || s.count <= 0i32 {
+        if FdStack.is_opaque(s) || s.item_hash != crop_hash || s.count <= 0i32 {
             return .None
         }
         i += 1u64
@@ -2360,7 +2455,7 @@ pub fn eval_food_serving_match(
         if i != pot_idx {
             let s: FdStack = stack_from_handle(slots[i])
             if !FdStack.is_empty(s) {
-                if cont_found || s.item_hash != container_hash {
+                if FdStack.is_opaque(s) || cont_found || s.item_hash != container_hash {
                     return .None
                 }
                 cont_found = true

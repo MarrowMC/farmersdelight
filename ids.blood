@@ -88,6 +88,8 @@ pub const FD_CFG_JEI_OPEN_CATEGORY: str = "jei.open_category"
 pub const FD_CFG_TRANSIENT_SCREEN: str = "farmersdelight.__active_screen"
 /// World save blob key (`"FDSAVE01"`).
 pub const FD_SAVE_KEY_WORLD: u64 = 0x4644_5341_5645_3031u64
+/// Deferred world-drop save blob key (`"FDDROP01"`).
+pub const FD_SAVE_KEY_PENDING_DROPS: u64 = 0x4644_4452_4F50_3031u64
 /// Invalid component metadata sentinel matching `ComponentInternBridge.META_ID_INVALID`.
 pub const FD_META_INVALID: u32 = 0xFFFF_FFFFu32
 
@@ -176,7 +178,7 @@ pub fn FdStack.empty() -> FdStack {
     FdStack { item_hash: 0u64, count: 0i32, meta_id: 0u32 }
 }
 
-/// Constructs a normalized `FdStack` (returns empty when `item_hash == 0` or `count <= 0`).
+/// Constructs a normalized `FdStack` (returns empty when `item_hash == 0`, `count <= 0`, or `meta_id == FD_META_INVALID`).
 pub fn FdStack.new(item_hash: u64, count: i32, meta_id: u32) -> FdStack {
     if item_hash == 0u64 || count <= 0i32 || meta_id == FD_META_INVALID {
         FdStack.empty()
@@ -190,24 +192,36 @@ pub fn FdStack.is_empty(s: FdStack) -> bool {
     s.item_hash == 0u64 || s.count <= 0i32
 }
 
-/// Returns `true` when `a` and `b` are both non-empty and share identical item and components.
-pub fn FdStack.same_item_meta(a: FdStack, b: FdStack) -> bool {
-    !FdStack.is_empty(a) && !FdStack.is_empty(b) && a.item_hash == b.item_hash && a.meta_id == b.meta_id
+/// Returns `true` when `s` is an occupied host stack carrying the opaque `FD_META_INVALID` sentinel.
+/// Opaque stacks occupy their slot and must never be merged, moved, overwritten, stored, or dropped.
+pub fn FdStack.is_opaque(s: FdStack) -> bool {
+    !FdStack.is_empty(s) && s.meta_id == FD_META_INVALID
 }
 
-/// Converts a host `marrow.StackHandle` into a normalized `FdStack`.
+/// Returns `true` when `a` and `b` are both non-empty, non-opaque, and share identical item and components.
+pub fn FdStack.same_item_meta(a: FdStack, b: FdStack) -> bool {
+    !FdStack.is_empty(a)
+        && !FdStack.is_empty(b)
+        && a.meta_id != FD_META_INVALID
+        && b.meta_id != FD_META_INVALID
+        && a.item_hash == b.item_hash
+        && a.meta_id == b.meta_id
+}
+
+/// Converts a host `marrow.StackHandle` into an `FdStack`, preserving `FD_META_INVALID`
+/// as an occupied opaque stack so callers never mistake a locked host slot for empty.
 pub fn stack_from_handle(sh: marrow.StackHandle) -> FdStack {
     if marrow.stack_handle_is_empty(sh) || sh.key.bits == 0u64 || sh.amount <= 0i64 {
         return FdStack.empty()
     }
     let cnt: i32 = if sh.amount > 99i64 { 99i32 } else { sh.amount.to_i32() }
     let mid: u32 = (sh.aux_val & 0xFFFF_FFFFu64).to_u32()
-    FdStack.new(sh.key.bits, cnt, mid)
+    FdStack { item_hash: sh.key.bits, count: cnt, meta_id: mid }
 }
 
-/// Converts an `FdStack` into a host `marrow.StackHandle`.
+/// Converts a non-opaque `FdStack` into a host `marrow.StackHandle` (empty when empty or opaque).
 pub fn stack_to_handle(s: FdStack) -> marrow.StackHandle {
-    if FdStack.is_empty(s) {
+    if FdStack.is_empty(s) || FdStack.is_opaque(s) {
         return marrow.stack_handle_empty()
     }
     marrow.StackHandle {
@@ -217,10 +231,10 @@ pub fn stack_to_handle(s: FdStack) -> marrow.StackHandle {
     }
 }
 
-/// Converts an `FdStack` into a `resource.ResourceStack` for `WorldWrite.drop_item`,
+/// Converts a non-opaque `FdStack` into a `resource.ResourceStack` for `WorldWrite.drop_item`,
 /// preserving `meta_id` via folded 28-bit canonical item key when `meta_id != 0`.
 pub fn stack_to_drop_resource(s: FdStack) -> resource.ResourceStack {
-    if FdStack.is_empty(s) {
+    if FdStack.is_empty(s) || FdStack.is_opaque(s) {
         return resource.stack_empty()
     }
     if s.meta_id == 0u32 {
