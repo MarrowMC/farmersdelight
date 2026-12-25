@@ -2,6 +2,45 @@
 
 All notable changes to the unofficial Marrow port of Farmer's Delight are recorded here.
 
-## Unreleased
+## 2026-12-25 v0.0.1
 
-Initial clean-room Blood port of Farmer's Delight `1.3.4` (`dd8b9b0bfe`) for standalone Minecraft `26.4.1` is in progress. Release `v0.0.1` is held until all Marrow core gaps listed in `PARITY.md` are resolved and the full live E2E, dual-resolution, audio, and video keyframe gates pass.
+Initial unofficial, clean-room Blood port of Farmer's Delight `1.3.4` (`dd8b9b0bfe`, MIT) for standalone vanilla Minecraft `26.4.1`. Requires Marrow `v0.3.8+` (post-`v0.3.7` `main` `aa2a399d+`, `SDK_SCHEMA_HASH=0xB19BF5A8C4EF8AD2`).
+
+### Highlights
+
+- **Full Cozy Kitchen & 3D Items**: Cook up to 6 items at once on the Stove, slice 105 recipes on the Cutting Board, simmer 28 meals in the Cooking Pot with its Recipe Book, and sizzle food in a placed or handheld Skillet with a left-click mid-air flip. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- **Portable Cooking Pots & Custom Crafting**: Break a filled Cooking Pot to carry its servings with a blue fill bar and an embedded meal-icon tooltip, then serve bowls in any crafting grid or Crafter alongside water-bucket-keeping Wheat Dough and config-gated crop crates. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- **Farming, Feasts & 68 Canvas Signs**: Grow all 7 cultivated crops and 8 wild crops on Rich Soil and Organic Compost, share 4 pies and 6 multi-serving feasts, and place or edit all 68 standing, wall, and hanging Canvas Signs with native `26.4.1` textures and default white ink on dark dyes. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- **Nourishment, Comfort & AppleSkin Compatibility**: Gain Nourishment (eat even at full hunger, gilded hunger bar) and Comfort (frosted health bar) with pixel-aligned HUD overlays at `1280x720` and `3440x1440`, plus food-effect tooltips that stack cleanly with AppleSkin. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+
+### Kitchen, Crafting & Automation
+
+#### Improvements
+
+- Added the Stove (6-slot cooking, smoke particles, shovel/water-bucket extinguish, flint-and-steel/fire-charge relight, tool wear, and `stove_burn` step-on damage). ([`bf6e181`](https://github.com/MarrowMC/farmersdelight/commit/bf6e181), [#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added the Cooking Pot with a native `kit_vanilla` 9-slice GUI, toggleable Recipe Book (4 tabs, search, cookable filter, atomic fill), `support=none|handle|tray` over campfires, `steam` particles, XP orbs, comparator output, and portable `MCP1` meal preservation with a `marrow:bar` serving bar and embedded `CookingPotTooltip`. ([`bf6e181`](https://github.com/MarrowMC/farmersdelight/commit/bf6e181), [#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added the Skillet as both a placed workstation (stacked 3D items, campfire tray support) and a handheld pan near heat sources (flat first-person cooking model, 3D ingredient, left-click flip, `+1.0` knockback, strong/weak hit sounds). ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added the Cutting Board with 105 recipes, Fortune bonus, flat / upright 3D block / carved-tool rendering, item particles, tool wear, `use_cutting_board` advancement, and Dispenser automation. ([`bf6e181`](https://github.com/MarrowMC/farmersdelight/commit/bf6e181), [#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added 11 Cabinets and 2 Baskets with 27-slot GUIs, comparator output, 6-face dynamic `.PortIo` hopper/dropper access (also wired on Cooking Pot, Cutting Board, and Skillet), and atomic directional Basket item suction. ([`bf6e181`](https://github.com/MarrowMC/farmersdelight/commit/bf6e181), [#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added `marrow:custom_crafting` recipes for `wheat_dough_from_water` (returns the full water bucket), `food_serving`, and the 3 config-gated vanilla crop crates (`carrot_crate`, `potato_crate`, `beetroot_crate`), plus 166 vanilla recipes and 304 compiled `MRC2` recipes. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+
+### Farming, Building & World
+
+#### Improvements
+
+- Added `organic_compost`, `rich_soil`, and `rich_soil_farmland` with hoe-tilling, hydration, mushroom-to-colony conversion, and random-tick crop boosts. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added all 7 cultivated crops (including always-waterlogged `rice` with `rice_panicles` and climbing `tomatoes_on_rope` with right-click harvesting), 8 wild crops (including 2-block submerged `wild_rice` worldgen and 6 suspicious-stew effects), and 2 shearable mushroom colonies. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added 4 pies (including placeable vanilla `pumpkin_pie`, knife slicing, and direct eating) and 6 feasts with `servings` blockstates, per-state `MSH2` shapes, `sparkle` particles on Gleaming Salad, and comparator output. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added `safety_net` (zero fall damage and bounce), `straw_bale` and `rice_bale` (0.2x fall damage, flammability, and campfire signal smoke), `rope` (extend, sneak-reel, bell sound), `rope_fence`, `rope_fence_gate`, pairing `tatami`, and 2-block `full_tatami_mat`. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Converted all 68 Canvas Signs and Hanging Canvas Signs to Minecraft `26.4.1` `32x32` block textures and `24x26` / `16x16` editor GUI textures with `StandingAndWallBlockItem` / `HangingSignItem` placement and default white text on the 7 dark dye backgrounds. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added 5 village compost-pile structures (`pool_additions.json`), 5 village farm crop processor lists (`processor_additions.json`), and 8 `villager_trade` entries (4 Farmer, 4 Wandering Trader). ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+
+### Items, Combat, Effects & UI
+
+#### Improvements
+
+- Registered 185 items with 80 foods and drinks (`Consumable`, `use_remainder`, `craft_remainder`), 38 compostables, 24 fuels, 4 villager foods, `milk_bottle` / `hot_cocoa` / `melon_juice` / `melon_popsicle` effects, `dog_food` and `horse_feed` pet feeding, and config-gated stackable vanilla soups (16) plus buffed Rabbit Stew (`14` nutrition, `21.0` saturation). ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added 5 repairable knives (`#farmersdelight:mineable/knife`, pumpkin carving, vanilla cake and candle-cake slicing), the `Backstabbing` I-III enchantment, throwable `rotten_tomato` projectiles (with dispenser support), and all 37 global loot modifiers (14 chest tables, 12 block, 11 entity). ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+- Added `Nourishment` (`EFF_FLAG_ALLOW_ALWAYS_EAT`) and `Comfort` status effects with clean-room `9x9` pixel-aligned `HOOK_HUD_PHASE` overlays, `HOOK_ITEM_TOOLTIP` lines (food effects, pet foods, placeable hints, vanilla soups), 20 sound events (14 MIT `.ogg` files), 45 localizations, and all 23 upstream config options. ([#1](https://github.com/MarrowMC/farmersdelight/pull/1))
+
+**Full Changelog**: https://github.com/MarrowMC/farmersdelight/commits/v0.0.1

@@ -1,9 +1,6 @@
 {
   "values": [
-    {
-      "id": "farmersdelight:stove_burn",
-      "required": false
-    }
+    "farmersdelight:stove_burn"
   ],
   "replace": false
 }

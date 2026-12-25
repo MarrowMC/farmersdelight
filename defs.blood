@@ -73,8 +73,15 @@ priv fn fd_item(
     }
 }
 
-priv fn fd_add_prop(
+priv const FD_NS_AGE7: str = "farmersdelight_age7"
+priv const FD_NS_AGE3: str = "farmersdelight_age3"
+priv const FD_NS_SRV4: str = "farmersdelight_srv4"
+priv const FD_NS_SRV8: str = "farmersdelight_srv8"
+priv const FD_NS_POT: str = "farmersdelight_pot"
+
+priv fn fd_add_prop_ns(
     mut b: content.ContentPackBuilder,
+    ns: str,
     path: str,
     values: str,
     kind: u8,
@@ -83,7 +90,7 @@ priv fn fd_add_prop(
     min_val: i16,
     def_val: u16,
 ) {
-    b.add_state_prop(FD_NS, path, values, content.StatePropSpec {
+    b.add_state_prop(ns, path, values, content.StatePropSpec {
         id_hash: 0u64
         name_off: 0u32
         name_len: 0u32
@@ -97,14 +104,80 @@ priv fn fd_add_prop(
     })
 }
 
-priv fn fd_link_prop1(mut b: content.ContentPackBuilder, blk: str, p0: str) {
-    let ps: [u64; 1] = [fd_hash(p0)]
+priv fn fd_add_prop(
+    mut b: content.ContentPackBuilder,
+    path: str,
+    values: str,
+    kind: u8,
+    bits: u8,
+    count: u16,
+    min_val: i16,
+    def_val: u16,
+) {
+    fd_add_prop_ns(mut b, FD_NS, path, values, kind, bits, count, min_val, def_val)
+}
+
+priv fn fd_link_prop_h1(mut b: content.ContentPackBuilder, blk: str, h0: u64) {
+    let ps: [u64; 1] = [h0]
     let _: bool = b.set_block_state_props(FD_NS, blk, ps)
 }
 
-priv fn fd_link_prop2(mut b: content.ContentPackBuilder, blk: str, p0: str, p1: str) {
-    let ps: [u64; 2] = [fd_hash(p0), fd_hash(p1)]
+priv fn fd_link_prop_h2(mut b: content.ContentPackBuilder, blk: str, h0: u64, h1: u64) {
+    let ps: [u64; 2] = [h0, h1]
     let _: bool = b.set_block_state_props(FD_NS, blk, ps)
+}
+
+priv fn fd_link_prop1(mut b: content.ContentPackBuilder, blk: str, p0: str) {
+    fd_link_prop_h1(mut b, blk, fd_hash(p0))
+}
+
+priv fn fd_snd(mut b: content.ContentPackBuilder, blk: str, s: content.BlockSound) {
+    let _: bool = b.set_block_sound(FD_NS, blk, s)
+}
+
+priv fn fd_bex(mut b: content.ContentPackBuilder, blk: str, ex: content.BlockExtras) {
+    let _: bool = b.set_block_extras(FD_NS, blk, ex)
+}
+
+priv fn fd_crop_extras(support_tag: str, clone_hash: u64, push: u8) -> content.BlockExtras {
+    let ex: content.BlockExtras = content.block_extras_default()
+    ex.flags = content.MBLX_RANDOM_TICKS | content.MBLX_BONEMEALABLE
+    ex.push_reaction = push
+    if !support_tag.is_empty() {
+        ex.support_rule = content.SUPPORT_TAG_BELOW
+        ex.support_tag = support_tag.clone()
+    }
+    ex.clone_item_hash = clone_hash
+    ex
+}
+
+priv fn fd_wild_extras(support_tag: str) -> content.BlockExtras {
+    let ex: content.BlockExtras = content.block_extras_default()
+    ex.flags = content.MBLX_BONEMEALABLE
+    ex.push_reaction = content.PUSH_POPPED
+    ex.offset_type = content.OFFSET_XZ
+    ex.support_rule = content.SUPPORT_TAG_BELOW
+    ex.support_tag = support_tag.clone()
+    ex.fire_ignite = 60u16
+    ex.fire_burn = 100u16
+    ex
+}
+
+priv fn fd_solid_pop_extras(clone_hash: u64) -> content.BlockExtras {
+    let ex: content.BlockExtras = content.block_extras_default()
+    ex.push_reaction = content.PUSH_POPPED
+    ex.support_rule = content.SUPPORT_SOLID_BELOW
+    ex.clone_item_hash = clone_hash
+    ex
+}
+
+priv fn fd_bale_extras() -> content.BlockExtras {
+    let ex: content.BlockExtras = content.block_extras_default()
+    ex.flags = content.MBLX_CAMPFIRE_SIGNAL_SMOKE
+    ex.fall_damage_mult = 0.2f32
+    ex.fire_ignite = 60u16
+    ex.fire_burn = 20u16
+    ex
 }
 
 priv fn fd_shape_all(mut b: content.ContentPackBuilder, blk: str, sk: u16, boxes: [content.QuarterBox]) {
@@ -128,7 +201,7 @@ priv fn fd_register_basket_shapes(mut b: content.ContentPackBuilder, blk: str) {
     let full: [content.QuarterBox; 1] = fd_box1(0i16, 0i16, 0i16, 16i16, 16i16, 16i16)
     let _: bool = b.set_block_shape_msh2_channel(FD_NS, blk, content.MSH2_STATE_DEFAULT, content.MSH2_CH_OUTLINE, full)
     let _: bool = b.set_block_shape_msh2_channel(FD_NS, blk, content.MSH2_STATE_DEFAULT, content.MSH2_CH_RAYCAST, full)
-    // Open-top hollow cube (2px walls, 2px bottom), rotated to all 6 facings.
+    // Open-top hollow cube (2px walls, 2px bottom), rotated to all 6 facings x enabled (0..1).
     let up_col: [content.QuarterBox; 5] = [
         content.QuarterBox.from_pixels(0i16, 0i16, 0i16, 16i16, 2i16, 16i16),
         content.QuarterBox.from_pixels(0i16, 2i16, 0i16, 16i16, 16i16, 2i16),
@@ -146,28 +219,67 @@ priv fn fd_register_basket_shapes(mut b: content.ContentPackBuilder, blk: str) {
             content.quarter_box_rotate_facing(up_col[3u64], content.FACE_UP, f),
             content.quarter_box_rotate_facing(up_col[4u64], content.FACE_UP, f),
         ]
-        let _: bool = b.set_block_shape_msh2_channel(FD_NS, blk, f.to_u16(), content.MSH2_CH_OUTLINE, full)
-        let _: bool = b.set_block_shape_msh2_channel(FD_NS, blk, f.to_u16(), content.MSH2_CH_COLLISION, rot)
-        let _: bool = b.set_block_shape_msh2_channel(FD_NS, blk, f.to_u16(), content.MSH2_CH_RAYCAST, full)
+        let en: u16 = 0u16
+        while en < 2u16 {
+            let sk: u16 = f.to_u16() | (en << 3u16)
+            let _: bool = b.set_block_shape_msh2_channel(FD_NS, blk, sk, content.MSH2_CH_OUTLINE, full)
+            let _: bool = b.set_block_shape_msh2_channel(FD_NS, blk, sk, content.MSH2_CH_COLLISION, rot)
+            let _: bool = b.set_block_shape_msh2_channel(FD_NS, blk, sk, content.MSH2_CH_RAYCAST, full)
+            en += 1u16
+        }
         f += 1u8
     }
 }
 
+priv fn fd_register_feast4_shapes(
+    mut b: content.ContentPackBuilder,
+    blk: str,
+    tray: content.QuarterBox,
+    food_north: content.QuarterBox,
+) {
+    let def_boxes: [content.QuarterBox; 2] = [tray, food_north]
+    fd_shape_all(mut b, blk, content.MSH2_STATE_DEFAULT, def_boxes)
+    let f: u8 = 2u8
+    while f <= 5u8 {
+        let rt: content.QuarterBox = content.quarter_box_rotate_facing(tray, content.FACE_NORTH, f)
+        let rf: content.QuarterBox = content.quarter_box_rotate_facing(food_north, content.FACE_NORTH, f)
+        let empty_b: [content.QuarterBox; 1] = [rt]
+        let full_b: [content.QuarterBox; 2] = [rt, rf]
+        fd_shape_all(mut b, blk, f.to_u16(), empty_b)
+        let s: u16 = 1u16
+        while s <= 4u16 {
+            fd_shape_all(mut b, blk, f.to_u16() | (s << 3u16), full_b)
+            s += 1u16
+        }
+        f += 1u8
+    }
+}
+
+priv fn fd_register_age_heights(mut b: content.ContentPackBuilder, blk: str, pad_xz: i16, heights: [i16]) {
+    let hi: i16 = 16i16 - pad_xz
+    let i: u64 = 0u64
+    while i < heights.len() {
+        fd_shape_outline_only(mut b, blk, i.to_u16(), fd_box1(pad_xz, 0i16, pad_xz, hi, heights[i], hi))
+        i += 1u64
+    }
+}
+
 priv fn fd_register_state_props(mut b: content.ContentPackBuilder) {
-    fd_add_prop(mut b, "age_7", "0,1,2,3,4,5,6,7", content.PROP_INT, 3u8, 8u16, 0i16, 0u16)
-    fd_add_prop(mut b, "age_3", "0,1,2,3", content.PROP_INT, 2u8, 4u16, 0i16, 0u16)
+    // Scoped namespaces give distinct `id_hash` keys while `McntDefs.parseStateProps`
+    // extracts the exact Minecraft property name after `:`.
+    fd_add_prop_ns(mut b, FD_NS_AGE7, "age", "0,1,2,3,4,5,6,7", content.PROP_INT, 3u8, 8u16, 0i16, 0u16)
+    fd_add_prop_ns(mut b, FD_NS_AGE3, "age", "0,1,2,3", content.PROP_INT, 2u8, 4u16, 0i16, 0u16)
     fd_add_prop(mut b, "bites", "0,1,2,3", content.PROP_INT, 2u8, 4u16, 0i16, 0u16)
-    fd_add_prop(mut b, "servings_4", "0,1,2,3,4", content.PROP_INT, 3u8, 5u16, 0i16, 4u16)
-    fd_add_prop(mut b, "servings_8", "0,1,2,3,4,5,6,7,8", content.PROP_INT, 4u8, 9u16, 0i16, 8u16)
+    fd_add_prop_ns(mut b, FD_NS_SRV4, "servings", "0,1,2,3,4", content.PROP_INT, 3u8, 5u16, 0i16, 4u16)
+    fd_add_prop_ns(mut b, FD_NS_SRV8, "servings", "0,1,2,3,4,5,6,7,8", content.PROP_INT, 4u8, 9u16, 0i16, 8u16)
     fd_add_prop(mut b, "composting", "0,1,2,3,4,5,6,7", content.PROP_INT, 3u8, 8u16, 0i16, 0u16)
     fd_add_prop(mut b, "moisture", "0,1,2,3,4,5,6,7", content.PROP_INT, 3u8, 8u16, 0i16, 0u16)
-    fd_add_prop(mut b, "pot_support", "none,handle,tray", content.PROP_ENUM, 2u8, 3u16, 0i16, 0u16)
+    fd_add_prop_ns(mut b, FD_NS_POT, "support", "none,handle,tray", content.PROP_ENUM, 2u8, 3u16, 0i16, 0u16)
     fd_add_prop(mut b, "support", "false,true", content.PROP_BOOL, 1u8, 2u16, 0i16, 0u16)
     fd_add_prop(mut b, "supporting", "false,true", content.PROP_BOOL, 1u8, 2u16, 0i16, 0u16)
     fd_add_prop(mut b, "ropelogged", "false,true", content.PROP_BOOL, 1u8, 2u16, 0i16, 0u16)
     fd_add_prop(mut b, "paired", "false,true", content.PROP_BOOL, 1u8, 2u16, 0i16, 0u16)
     fd_add_prop(mut b, "part", "head,foot", content.PROP_ENUM, 1u8, 2u16, 0i16, 1u16)
-    fd_add_prop(mut b, "half", "upper,lower", content.PROP_ENUM, 1u8, 2u16, 0i16, 1u16)
     fd_add_prop(mut b, "enabled", "false,true", content.PROP_BOOL, 1u8, 2u16, 0i16, 1u16)
     fd_add_prop(mut b, "tied_to_bell", "false,true", content.PROP_BOOL, 1u8, 2u16, 0i16, 0u16)
     fd_add_prop(mut b, "north", "false,true", content.PROP_BOOL, 1u8, 2u16, 0i16, 0u16)
@@ -178,57 +290,120 @@ priv fn fd_register_state_props(mut b: content.ContentPackBuilder) {
 
 priv fn fd_register_blocks(mut b: content.ContentPackBuilder) {
     let solid: u32 = content.BLK_OPAQUE | content.BLK_TICKLESS
-    let sub_wl: u32 = content.BLK_SUB_BOX_SHAPE | content.BLK_WATERLOGGABLE
-    let sub_tl: u32 = content.BLK_SUB_BOX_SHAPE | content.BLK_TICKLESS
-    let plant: u32 = content.BLK_SUB_BOX_SHAPE | content.BLK_NO_COLLISION | content.BLK_TICKLESS
+    let sub_wl: u32 = content.BLK_SUB_BOX_SHAPE | content.BLK_WATERLOGGABLE | content.BLK_NO_SUFFOCATE
+    let sub_tl: u32 = content.BLK_SUB_BOX_SHAPE | content.BLK_TICKLESS | content.BLK_NO_SUFFOCATE
+    let plant: u32 = content.BLK_SUB_BOX_SHAPE | content.BLK_NO_COLLISION | content.BLK_TICKLESS | content.BLK_NO_SUFFOCATE
+    let cmp: u32 = content.BLK_HAS_COMPARATOR
     let f4: u16 = content.STATE_FACING
     let f6: u16 = content.STATE_FACING_6 | content.STATE_FACING
     let wl: u16 = content.STATE_WATERLOGGED
     let def_sk: u16 = content.MSH2_STATE_DEFAULT
 
+    let h_age7: u64 = content.id_hash(FD_NS_AGE7, "age")
+    let h_age3: u64 = content.id_hash(FD_NS_AGE3, "age")
+    let h_srv4: u64 = content.id_hash(FD_NS_SRV4, "servings")
+    let h_srv8: u64 = content.id_hash(FD_NS_SRV8, "servings")
+    let h_pot_sup: u64 = content.id_hash(FD_NS_POT, "support")
+
     // Workstations (6)
     b.add_block(FD_NS, "stove", fd_blk(2.0f32, 6.0f32, 13u8, content.TOOL_PICKAXE, content.RENDER_SOLID, content.BLK_OPAQUE | content.BLK_REQUIRES_TOOL, f4 | content.STATE_LIT, 0x993333FFu32))
-    b.add_block(FD_NS, "cooking_pot", fd_blk(0.5f32, 6.0f32, 0u8, content.TOOL_PICKAXE, content.RENDER_CUTOUT, sub_wl, f4 | wl, 0x555555FFu32))
-    fd_shape_all(mut b, "cooking_pot", def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 10i16, 14i16))
-    fd_link_prop1(mut b, "cooking_pot", "pot_support")
+    fd_snd(mut b, "stove", .Stone)
+    let stove_ex: content.BlockExtras = content.block_extras_default()
+    stove_ex.flags = content.MBLX_STEP_ON_EVENT
+    fd_bex(mut b, "stove", stove_ex)
+
+    b.add_block(FD_NS, "cooking_pot", fd_blk(0.5f32, 6.0f32, 0u8, content.TOOL_PICKAXE, content.RENDER_CUTOUT, sub_wl | cmp, f4 | wl, 0x555555FFu32))
+    fd_snd(mut b, "cooking_pot", .Lantern)
+    let pot_box: [content.QuarterBox; 1] = fd_box1(2i16, 0i16, 2i16, 14i16, 10i16, 14i16)
+    let pot_tray: [content.QuarterBox; 2] = [
+        content.QuarterBox.from_pixels(0i16, 0i16, 0i16, 16i16, 2i16, 16i16),
+        content.QuarterBox.from_pixels(2i16, 0i16, 2i16, 14i16, 10i16, 14i16),
+    ]
+    fd_shape_all(mut b, "cooking_pot", def_sk, pot_box)
+    let pf: u16 = 2u16
+    while pf <= 5u16 {
+        fd_shape_all(mut b, "cooking_pot", pf | (2u16 << 3u16), pot_tray)
+        pf += 1u16
+    }
+    fd_link_prop_h1(mut b, "cooking_pot", h_pot_sup)
 
     b.add_block(FD_NS, "skillet", fd_blk(0.5f32, 6.0f32, 0u8, content.TOOL_PICKAXE, content.RENDER_CUTOUT, sub_wl, f4 | wl, 0x555555FFu32))
-    fd_shape_all(mut b, "skillet", def_sk, fd_box1(1i16, 0i16, 1i16, 15i16, 4i16, 15i16))
+    fd_snd(mut b, "skillet", .Lantern)
+    let sk_box: [content.QuarterBox; 1] = fd_box1(1i16, 0i16, 1i16, 15i16, 4i16, 15i16)
+    let sk_tray: [content.QuarterBox; 2] = [
+        content.QuarterBox.from_pixels(0i16, 0i16, 0i16, 16i16, 2i16, 16i16),
+        content.QuarterBox.from_pixels(1i16, 0i16, 1i16, 15i16, 4i16, 15i16),
+    ]
+    fd_shape_all(mut b, "skillet", def_sk, sk_box)
+    let sf: u16 = 2u16
+    while sf <= 5u16 {
+        fd_shape_all(mut b, "skillet", sf | (1u16 << 3u16), sk_tray)
+        sf += 1u16
+    }
     fd_link_prop1(mut b, "skillet", "support")
 
-    b.add_block(FD_NS, "wooden_basket", fd_blk(1.5f32, 1.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_wl, f6 | wl, 0x8F7748FFu32))
+    b.add_block(FD_NS, "wooden_basket", fd_blk(1.5f32, 1.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_wl | cmp, f6 | wl, 0x8F7748FFu32))
+    fd_snd(mut b, "wooden_basket", .Wood)
     fd_register_basket_shapes(mut b, "wooden_basket")
     fd_link_prop1(mut b, "wooden_basket", "enabled")
 
-    b.add_block(FD_NS, "bamboo_basket", fd_blk(1.5f32, 1.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_wl, f6 | wl, 0xC4B052FFu32))
+    b.add_block(FD_NS, "bamboo_basket", fd_blk(1.5f32, 1.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_wl | cmp, f6 | wl, 0xC4B052FFu32))
+    fd_snd(mut b, "bamboo_basket", .BambooWood)
     fd_register_basket_shapes(mut b, "bamboo_basket")
     fd_link_prop1(mut b, "bamboo_basket", "enabled")
 
-    b.add_block(FD_NS, "cutting_board", fd_blk(2.0f32, 2.0f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_wl, f4 | wl, 0x8F7748FFu32))
+    b.add_block(FD_NS, "cutting_board", fd_blk(2.0f32, 2.0f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_wl | content.BLK_DISPENSER_TARGET, f4 | wl, 0x8F7748FFu32))
+    fd_snd(mut b, "cutting_board", .Wood)
     fd_shape_all(mut b, "cutting_board", def_sk, fd_box1(1i16, 0i16, 1i16, 15i16, 1i16, 15i16))
+    let cb_ex: content.BlockExtras = content.block_extras_default()
+    cb_ex.support_rule = content.SUPPORT_SOLID_BELOW
+    fd_bex(mut b, "cutting_board", cb_ex)
 
     // Crop storage (9)
     let crates: [str; 6] = ["carrot_crate", "potato_crate", "beetroot_crate", "cabbage_crate", "tomato_crate", "onion_crate"]
     let ci: u64 = 0u64
     while ci < 6u64 {
         b.add_block(FD_NS, crates[ci], fd_blk(2.0f32, 3.0f32, 0u8, content.TOOL_AXE, content.RENDER_SOLID, solid, 0u16, 0x8F7748FFu32))
+        fd_snd(mut b, crates[ci], .Wood)
         ci += 1u64
     }
     b.add_block(FD_NS, "rice_bale", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_HOE, content.RENDER_SOLID, solid, f6, 0xD8C678FFu32))
+    fd_snd(mut b, "rice_bale", .Grass)
+    fd_bex(mut b, "rice_bale", fd_bale_extras())
+
     b.add_block(FD_NS, "rice_bag", fd_blk(0.8f32, 0.8f32, 0u8, content.TOOL_SHEARS, content.RENDER_SOLID, solid, 0u16, 0xE6E0D0FFu32))
-    b.add_block_with_base(FD_NS, "straw_bale", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_HOE, content.RENDER_SOLID, solid, 0u16, 0xE5E533FFu32), content.BlockBase.Pillar)
+    fd_snd(mut b, "rice_bag", .Wool)
+
+    // Uses MarrowBlock + STATE_AXIS (rather than BlockBase.Pillar) so MBLX fall_damage_mult (0.2x) runs in fallOn.
+    b.add_block(FD_NS, "straw_bale", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_HOE, content.RENDER_SOLID, solid, content.STATE_AXIS, 0xE5E533FFu32))
+    fd_snd(mut b, "straw_bale", .Grass)
+    fd_bex(mut b, "straw_bale", fd_bale_extras())
 
     // Building (4 + 11 cabinets + 4 mats = 19)
     b.add_block(FD_NS, "rope", fd_blk(0.2f32, 0.2f32, 0u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, plant | content.BLK_WATERLOGGABLE, wl, 0x8F7748FFu32))
+    fd_snd(mut b, "rope", .Wool)
     fd_shape_outline_only(mut b, "rope", def_sk, fd_box1(6i16, 0i16, 6i16, 10i16, 16i16, 10i16))
     let rope_ps: [u64; 5] = [fd_hash("north"), fd_hash("east"), fd_hash("south"), fd_hash("west"), fd_hash("tied_to_bell")]
     let _: bool = b.set_block_state_props(FD_NS, "rope", rope_ps)
+    let rope_ex: content.BlockExtras = content.block_extras_default()
+    rope_ex.push_reaction = content.PUSH_POPPED
+    rope_ex.support_rule = content.SUPPORT_BLOCK_ABOVE
+    fd_bex(mut b, "rope", rope_ex)
 
     b.add_block(FD_NS, "safety_net", fd_blk(0.2f32, 0.2f32, 0u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, sub_wl | content.BLK_TICKLESS, wl, 0x8F7748FFu32))
+    fd_snd(mut b, "safety_net", .Wool)
     fd_shape_all(mut b, "safety_net", def_sk, fd_box1(0i16, 7i16, 0i16, 16i16, 9i16, 16i16))
+    let net_ex: content.BlockExtras = content.block_extras_default()
+    net_ex.flags = content.MBLX_BOUNCE_SUPPRESS_FALL
+    net_ex.fall_damage_mult = 0.0f32
+    net_ex.bounce_living = 0.6f32
+    net_ex.bounce_other = 0.8f32
+    fd_bex(mut b, "safety_net", net_ex)
 
     b.add_block_with_base_flags(FD_NS, "rope_fence", fd_blk(1.0f32, 1.0f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, content.BLK_TICKLESS, 0u16, 0x8F7748FFu32), content.BlockBase.Fence, content.BLOCK_BASE_FLAG_NO_DEFAULT_TAGS)
+    fd_snd(mut b, "rope_fence", .Wood)
     b.add_block_with_base_flags(FD_NS, "rope_fence_gate", fd_blk(1.0f32, 1.0f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, content.BLK_TICKLESS, 0u16, 0x8F7748FFu32), content.BlockBase.FenceGate, content.BLOCK_BASE_FLAG_NO_DEFAULT_TAGS)
+    fd_snd(mut b, "rope_fence_gate", .Wood)
 
     let cabs: [str; 11] = [
         "oak_cabinet", "spruce_cabinet", "birch_cabinet", "jungle_cabinet",
@@ -237,130 +412,216 @@ priv fn fd_register_blocks(mut b: content.ContentPackBuilder) {
     ]
     let wi: u64 = 0u64
     while wi < 11u64 {
-        b.add_block(FD_NS, cabs[wi], fd_blk(2.5f32, 2.5f32, 0u8, content.TOOL_AXE, content.RENDER_SOLID, content.BLK_OPAQUE, f4 | content.STATE_OPEN, 0x8F7748FFu32))
+        let cn: str = cabs[wi]
+        b.add_block(FD_NS, cn, fd_blk(2.5f32, 2.5f32, 0u8, content.TOOL_AXE, content.RENDER_SOLID, content.BLK_OPAQUE | cmp, f4 | content.STATE_OPEN, 0x8F7748FFu32))
+        let csnd: content.BlockSound = if wi == 7u64 {
+            .CherryWood
+        } else if wi == 8u64 {
+            .BambooWood
+        } else if wi >= 9u64 {
+            .NetherWood
+        } else {
+            .Wood
+        }
+        fd_snd(mut b, cn, csnd)
         wi += 1u64
     }
 
     b.add_block(FD_NS, "canvas_rug", fd_blk(0.2f32, 0.2f32, 0u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, sub_tl, 0u16, 0xD8C69CFFu32))
+    fd_snd(mut b, "canvas_rug", .Grass)
     fd_shape_all(mut b, "canvas_rug", def_sk, fd_box1(0i16, 0i16, 0i16, 16i16, 1i16, 16i16))
+    fd_bex(mut b, "canvas_rug", fd_solid_pop_extras(0u64))
 
     b.add_block(FD_NS, "tatami", fd_blk(0.8f32, 0.8f32, 0u8, content.TOOL_SHEARS, content.RENDER_SOLID, solid, f6, 0xC8B878FFu32))
+    fd_snd(mut b, "tatami", .Wool)
     fd_link_prop1(mut b, "tatami", "paired")
 
     b.add_block(FD_NS, "full_tatami_mat", fd_blk(0.3f32, 0.3f32, 0u8, content.TOOL_SHEARS, content.RENDER_SOLID, sub_tl, f4, 0xC8B878FFu32))
+    fd_snd(mut b, "full_tatami_mat", .Wool)
     fd_shape_all(mut b, "full_tatami_mat", def_sk, fd_box1(0i16, 0i16, 0i16, 16i16, 2i16, 16i16))
     fd_link_prop1(mut b, "full_tatami_mat", "part")
+    let ftm_ex: content.BlockExtras = fd_solid_pop_extras(0u64)
+    ftm_ex.partner_rule = content.PARTNER_BACK_HORIZONTAL
+    fd_bex(mut b, "full_tatami_mat", ftm_ex)
 
     b.add_block(FD_NS, "half_tatami_mat", fd_blk(0.3f32, 0.3f32, 0u8, content.TOOL_SHEARS, content.RENDER_SOLID, sub_tl, f4, 0xC8B878FFu32))
+    fd_snd(mut b, "half_tatami_mat", .Wool)
     fd_shape_all(mut b, "half_tatami_mat", def_sk, fd_box1(0i16, 0i16, 0i16, 16i16, 2i16, 16i16))
+    fd_bex(mut b, "half_tatami_mat", fd_solid_pop_extras(0u64))
 
     // Composting & soils (5)
+    let mush_h: [i16; 4] = [6i16, 8i16, 10i16, 12i16]
     b.add_block(FD_NS, "brown_mushroom_colony", fd_blk(0.0f32, 0.0f32, 1u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, plant, 0u16, 0x8F6B48FFu32))
+    fd_snd(mut b, "brown_mushroom_colony", .Grass)
     fd_shape_outline_only(mut b, "brown_mushroom_colony", def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 12i16, 14i16))
-    fd_link_prop1(mut b, "brown_mushroom_colony", "age_3")
+    fd_register_age_heights(mut b, "brown_mushroom_colony", 2i16, mush_h)
+    fd_link_prop_h1(mut b, "brown_mushroom_colony", h_age3)
+    fd_bex(mut b, "brown_mushroom_colony", fd_crop_extras("farmersdelight:mushroom_colony_support", 0u64, content.PUSH_POPPED))
 
     b.add_block(FD_NS, "red_mushroom_colony", fd_blk(0.0f32, 0.0f32, 0u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, plant, 0u16, 0xB83232FFu32))
+    fd_snd(mut b, "red_mushroom_colony", .Grass)
     fd_shape_outline_only(mut b, "red_mushroom_colony", def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 12i16, 14i16))
-    fd_link_prop1(mut b, "red_mushroom_colony", "age_3")
+    fd_register_age_heights(mut b, "red_mushroom_colony", 2i16, mush_h)
+    fd_link_prop_h1(mut b, "red_mushroom_colony", h_age3)
+    fd_bex(mut b, "red_mushroom_colony", fd_crop_extras("farmersdelight:mushroom_colony_support", 0u64, content.PUSH_POPPED))
 
-    b.add_block(FD_NS, "organic_compost", fd_blk(1.2f32, 1.2f32, 0u8, content.TOOL_SHOVEL, content.RENDER_SOLID, content.BLK_OPAQUE, 0u16, 0x5C4428FFu32))
+    let soil_ex: content.BlockExtras = content.block_extras_default()
+    soil_ex.flags = content.MBLX_RANDOM_TICKS
+    soil_ex.push_reaction = content.PUSH_PULL
+
+    b.add_block(FD_NS, "organic_compost", fd_blk(1.2f32, 1.2f32, 0u8, content.TOOL_SHOVEL, content.RENDER_SOLID, solid, 0u16, 0x5C4428FFu32))
+    fd_snd(mut b, "organic_compost", .Crop)
     fd_link_prop1(mut b, "organic_compost", "composting")
+    fd_bex(mut b, "organic_compost", soil_ex)
 
-    b.add_block(FD_NS, "rich_soil", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_SHOVEL, content.RENDER_SOLID, content.BLK_OPAQUE, 0u16, 0x4A321CFFu32))
+    let rs_ex: content.BlockExtras = content.block_extras_default()
+    rs_ex.flags = content.MBLX_RANDOM_TICKS
+    rs_ex.push_reaction = content.PUSH_PULL
+    b.add_block(FD_NS, "rich_soil", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_SHOVEL, content.RENDER_SOLID, solid, 0u16, 0x4A321CFFu32))
+    fd_snd(mut b, "rich_soil", .Gravel)
+    fd_bex(mut b, "rich_soil", rs_ex)
 
-    b.add_block(FD_NS, "rich_soil_farmland", fd_blk(0.6f32, 0.6f32, 0u8, content.TOOL_SHOVEL, content.RENDER_SOLID, content.BLK_SUB_BOX_SHAPE, 0u16, 0x3D2816FFu32))
+    let rsf_ex: content.BlockExtras = content.block_extras_default()
+    rsf_ex.flags = content.MBLX_RANDOM_TICKS
+    rsf_ex.push_reaction = content.PUSH_PULL
+    b.add_block(FD_NS, "rich_soil_farmland", fd_blk(0.6f32, 0.6f32, 0u8, content.TOOL_SHOVEL, content.RENDER_SOLID, sub_tl, 0u16, 0x3D2816FFu32))
+    fd_snd(mut b, "rich_soil_farmland", .Gravel)
     fd_shape_all(mut b, "rich_soil_farmland", def_sk, fd_box1(0i16, 0i16, 0i16, 16i16, 15i16, 16i16))
     fd_link_prop1(mut b, "rich_soil_farmland", "moisture")
+    fd_bex(mut b, "rich_soil_farmland", rsf_ex)
 
     // Pastries / Pies (4)
     let pies: [str; 4] = ["apple_pie", "sweet_berry_cheesecake", "chocolate_pie", "pumpkin_pie"]
     let pi: u64 = 0u64
     while pi < 4u64 {
-        b.add_block(FD_NS, pies[pi], fd_blk(0.5f32, 0.5f32, 0u8, 0u16, content.RENDER_CUTOUT, sub_tl, f4, 0xC89648FFu32))
-        fd_shape_all(mut b, pies[pi], def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 4i16, 14i16))
-        fd_link_prop1(mut b, pies[pi], "bites")
+        let pn: str = pies[pi]
+        b.add_block(FD_NS, pn, fd_blk(0.5f32, 0.5f32, 0u8, 0u16, content.RENDER_CUTOUT, sub_tl | cmp, f4, 0xC89648FFu32))
+        fd_snd(mut b, pn, .Wool)
+        fd_shape_all(mut b, pn, def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 4i16, 14i16))
+        fd_link_prop1(mut b, pn, "bites")
+        let clone_h: u64 = if pi == 3u64 { mc_hash("pumpkin_pie") } else { 0u64 }
+        fd_bex(mut b, pn, fd_solid_pop_extras(clone_h))
         pi += 1u64
     }
 
     // Wild crops (8)
     b.add_block(FD_NS, "sandy_shrub", fd_blk(0.0f32, 0.0f32, 0u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, plant | content.BLK_REPLACEABLE, 0u16, 0x7FA848FFu32))
+    fd_snd(mut b, "sandy_shrub", .Grass)
     fd_shape_outline_only(mut b, "sandy_shrub", def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 13i16, 14i16))
+    fd_bex(mut b, "sandy_shrub", fd_wild_extras("farmersdelight:sandy_shrub_support"))
+
     let wilds: [str; 6] = ["wild_cabbages", "wild_onions", "wild_tomatoes", "wild_carrots", "wild_potatoes", "wild_beetroots"]
     let wci: u64 = 0u64
     while wci < 6u64 {
-        b.add_block(FD_NS, wilds[wci], fd_blk(0.0f32, 0.0f32, 0u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, plant, 0u16, 0x4E8C34FFu32))
-        fd_shape_outline_only(mut b, wilds[wci], def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 13i16, 14i16))
+        let wn: str = wilds[wci]
+        b.add_block(FD_NS, wn, fd_blk(0.0f32, 0.0f32, 0u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, plant, 0u16, 0x4E8C34FFu32))
+        fd_snd(mut b, wn, .Grass)
+        fd_shape_outline_only(mut b, wn, def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 13i16, 14i16))
+        fd_bex(mut b, wn, fd_wild_extras("farmersdelight:wild_crop_support"))
         wci += 1u64
     }
-    b.add_block(FD_NS, "wild_rice", fd_blk(0.0f32, 0.0f32, 0u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, plant | content.BLK_WATERLOGGABLE, wl, 0x6A9E3CFFu32))
+
+    b.add_block(FD_NS, "wild_rice", fd_blk(0.0f32, 0.0f32, 0u8, content.TOOL_SHEARS, content.RENDER_CUTOUT, plant | content.BLK_WATERLOGGABLE | content.BLK_DOUBLE_TALL, wl | content.STATE_DOUBLE_HALF, 0x6A9E3CFFu32))
+    fd_snd(mut b, "wild_rice", .Grass)
     fd_shape_outline_only(mut b, "wild_rice", def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 16i16, 14i16))
-    fd_link_prop1(mut b, "wild_rice", "half")
+    let wr_ex: content.BlockExtras = content.block_extras_default()
+    wr_ex.flags = content.MBLX_BONEMEALABLE | content.MBLX_PLACE_CHECK
+    wr_ex.push_reaction = content.PUSH_POPPED
+    fd_bex(mut b, "wild_rice", wr_ex)
 
     // Cultivated crops (7)
+    let cab_h: [i16; 8] = [2i16, 3i16, 5i16, 7i16, 8i16, 9i16, 9i16, 10i16]
     b.add_block(FD_NS, "cabbages", fd_blk(0.0f32, 0.0f32, 0u8, 0u16, content.RENDER_CUTOUT, plant, 0u16, 0x4E8C34FFu32))
+    fd_snd(mut b, "cabbages", .Crop)
     fd_shape_outline_only(mut b, "cabbages", def_sk, fd_box1(0i16, 0i16, 0i16, 16i16, 10i16, 16i16))
-    fd_link_prop1(mut b, "cabbages", "age_7")
+    fd_register_age_heights(mut b, "cabbages", 0i16, cab_h)
+    fd_link_prop_h1(mut b, "cabbages", h_age7)
+    fd_bex(mut b, "cabbages", fd_crop_extras("minecraft:supports_crops", fd_hash("cabbage_seeds"), content.PUSH_POPPED))
 
+    let oni_h: [i16; 8] = [2i16, 3i16, 4i16, 5i16, 6i16, 7i16, 8i16, 9i16]
     b.add_block(FD_NS, "onions", fd_blk(0.0f32, 0.0f32, 0u8, 0u16, content.RENDER_CUTOUT, plant, 0u16, 0x4E8C34FFu32))
+    fd_snd(mut b, "onions", .Crop)
     fd_shape_outline_only(mut b, "onions", def_sk, fd_box1(0i16, 0i16, 0i16, 16i16, 9i16, 16i16))
-    fd_link_prop1(mut b, "onions", "age_7")
+    fd_register_age_heights(mut b, "onions", 0i16, oni_h)
+    fd_link_prop_h1(mut b, "onions", h_age7)
+    fd_bex(mut b, "onions", fd_crop_extras("minecraft:supports_crops", fd_hash("onion"), content.PUSH_POPPED))
 
+    let bud_h: [i16; 4] = [3i16, 6i16, 9i16, 12i16]
     b.add_block(FD_NS, "budding_tomatoes", fd_blk(0.0f32, 0.0f32, 0u8, 0u16, content.RENDER_CUTOUT, plant, 0u16, 0x4E8C34FFu32))
+    fd_snd(mut b, "budding_tomatoes", .Crop)
     fd_shape_outline_only(mut b, "budding_tomatoes", def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 12i16, 14i16))
-    fd_link_prop1(mut b, "budding_tomatoes", "age_3")
+    fd_register_age_heights(mut b, "budding_tomatoes", 2i16, bud_h)
+    fd_link_prop_h1(mut b, "budding_tomatoes", h_age3)
+    fd_bex(mut b, "budding_tomatoes", fd_crop_extras("minecraft:supports_crops", fd_hash("tomato_seeds"), content.PUSH_POPPED))
 
     b.add_block(FD_NS, "tomatoes", fd_blk(0.0f32, 0.0f32, 0u8, 0u16, content.RENDER_CUTOUT, plant, 0u16, 0x4E8C34FFu32))
+    fd_snd(mut b, "tomatoes", .Crop)
     fd_shape_outline_only(mut b, "tomatoes", def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 16i16, 14i16))
-    fd_link_prop2(mut b, "tomatoes", "age_3", "ropelogged")
+    fd_link_prop_h2(mut b, "tomatoes", h_age3, fd_hash("ropelogged"))
+    fd_bex(mut b, "tomatoes", fd_crop_extras("farmersdelight:tomato_vine_support", fd_hash("tomato_seeds"), content.PUSH_POPPED))
 
     b.add_block(FD_NS, "tomatoes_on_rope", fd_blk(0.0f32, 0.0f32, 0u8, 0u16, content.RENDER_CUTOUT, plant, 0u16, 0x4E8C34FFu32))
+    fd_snd(mut b, "tomatoes_on_rope", .Crop)
     fd_shape_outline_only(mut b, "tomatoes_on_rope", def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 16i16, 14i16))
-    fd_link_prop1(mut b, "tomatoes_on_rope", "age_3")
+    fd_link_prop_h1(mut b, "tomatoes_on_rope", h_age3)
+    fd_bex(mut b, "tomatoes_on_rope", fd_crop_extras("", fd_hash("tomato_seeds"), content.PUSH_PULL))
 
-    b.add_block(FD_NS, "rice", fd_blk(0.2f32, 0.2f32, 0u8, 0u16, content.RENDER_CUTOUT, plant | content.BLK_WATERLOGGABLE, wl, 0x6A9E3CFFu32))
+    b.add_block(FD_NS, "rice", fd_blk(0.2f32, 0.2f32, 0u8, 0u16, content.RENDER_CUTOUT, plant | content.BLK_WATERLOGGABLE | content.BLK_ALWAYS_WATERLOGGED, wl, 0x6A9E3CFFu32))
+    fd_snd(mut b, "rice", .Crop)
     fd_shape_outline_only(mut b, "rice", def_sk, fd_box1(1i16, 0i16, 1i16, 15i16, 16i16, 15i16))
-    fd_link_prop2(mut b, "rice", "age_3", "supporting")
+    let rice_h: [i16; 4] = [4i16, 9i16, 12i16, 16i16]
+    let ra: u64 = 0u64
+    while ra < 4u64 {
+        fd_shape_outline_only(mut b, "rice", ra.to_u16(), fd_box1(1i16, 0i16, 1i16, 15i16, rice_h[ra], 15i16))
+        fd_shape_outline_only(mut b, "rice", ra.to_u16() | 4u16, fd_box1(1i16, 0i16, 1i16, 15i16, 16i16, 15i16))
+        ra += 1u64
+    }
+    fd_link_prop_h2(mut b, "rice", h_age3, fd_hash("supporting"))
+    fd_bex(mut b, "rice", fd_crop_extras("farmersdelight:rice_support", fd_hash("rice"), content.PUSH_POPPED))
 
+    let pan_h: [i16; 4] = [8i16, 10i16, 12i16, 16i16]
     b.add_block(FD_NS, "rice_panicles", fd_blk(0.0f32, 0.0f32, 0u8, 0u16, content.RENDER_CUTOUT, plant, 0u16, 0xC8B848FFu32))
+    fd_snd(mut b, "rice_panicles", .Crop)
     fd_shape_outline_only(mut b, "rice_panicles", def_sk, fd_box1(1i16, 0i16, 1i16, 15i16, 16i16, 15i16))
-    fd_link_prop1(mut b, "rice_panicles", "age_3")
+    fd_register_age_heights(mut b, "rice_panicles", 1i16, pan_h)
+    fd_link_prop_h1(mut b, "rice_panicles", h_age3)
+    fd_bex(mut b, "rice_panicles", fd_crop_extras("farmersdelight:rice_panicles_support", fd_hash("rice"), content.PUSH_POPPED))
 
     // Feasts (6)
-    let tray_feast: [content.QuarterBox; 2] = [
-        content.QuarterBox.from_pixels(1i16, 0i16, 1i16, 15i16, 2i16, 15i16),
-        content.QuarterBox.from_pixels(4i16, 1i16, 4i16, 12i16, 8i16, 12i16),
-    ]
-    b.add_block(FD_NS, "roast_chicken_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl, f4, 0x8F7748FFu32))
-    fd_shape_all(mut b, "roast_chicken_block", def_sk, tray_feast)
-    fd_link_prop1(mut b, "roast_chicken_block", "servings_4")
+    let tray_q: content.QuarterBox = content.QuarterBox.from_pixels(1i16, 0i16, 1i16, 15i16, 2i16, 15i16)
+    b.add_block(FD_NS, "roast_chicken_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl | cmp, f4, 0x8F7748FFu32))
+    fd_snd(mut b, "roast_chicken_block", .Wood)
+    fd_register_feast4_shapes(mut b, "roast_chicken_block", tray_q, content.QuarterBox.from_pixels(4i16, 1i16, 4i16, 12i16, 8i16, 12i16))
+    fd_link_prop_h1(mut b, "roast_chicken_block", h_srv4)
+    fd_bex(mut b, "roast_chicken_block", fd_solid_pop_extras(0u64))
 
-    b.add_block(FD_NS, "stuffed_pumpkin_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl, f4, 0xD87F33FFu32))
+    b.add_block(FD_NS, "stuffed_pumpkin_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl | cmp, f4, 0xD87F33FFu32))
+    fd_snd(mut b, "stuffed_pumpkin_block", .Wood)
     fd_shape_all(mut b, "stuffed_pumpkin_block", def_sk, fd_box1(2i16, 0i16, 2i16, 14i16, 8i16, 14i16))
-    fd_link_prop1(mut b, "stuffed_pumpkin_block", "servings_4")
+    fd_link_prop_h1(mut b, "stuffed_pumpkin_block", h_srv4)
+    fd_bex(mut b, "stuffed_pumpkin_block", fd_solid_pop_extras(0u64))
 
-    let ham_shape: [content.QuarterBox; 2] = [
-        content.QuarterBox.from_pixels(1i16, 0i16, 1i16, 15i16, 2i16, 15i16),
-        content.QuarterBox.from_pixels(4i16, 2i16, 2i16, 12i16, 10i16, 10i16),
-    ]
-    b.add_block(FD_NS, "honey_glazed_ham_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl, f4, 0xD87F33FFu32))
-    fd_shape_all(mut b, "honey_glazed_ham_block", def_sk, ham_shape)
-    fd_link_prop1(mut b, "honey_glazed_ham_block", "servings_4")
+    b.add_block(FD_NS, "honey_glazed_ham_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl | cmp, f4, 0xD87F33FFu32))
+    fd_snd(mut b, "honey_glazed_ham_block", .Wood)
+    fd_register_feast4_shapes(mut b, "honey_glazed_ham_block", tray_q, content.QuarterBox.from_pixels(4i16, 2i16, 2i16, 12i16, 10i16, 10i16))
+    fd_link_prop_h1(mut b, "honey_glazed_ham_block", h_srv4)
+    fd_bex(mut b, "honey_glazed_ham_block", fd_solid_pop_extras(0u64))
 
-    let shep_shape: [content.QuarterBox; 2] = [
-        content.QuarterBox.from_pixels(1i16, 0i16, 1i16, 15i16, 2i16, 15i16),
-        content.QuarterBox.from_pixels(2i16, 1i16, 2i16, 14i16, 8i16, 14i16),
-    ]
-    b.add_block(FD_NS, "shepherds_pie_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl, f4, 0xC89648FFu32))
-    fd_shape_all(mut b, "shepherds_pie_block", def_sk, shep_shape)
-    fd_link_prop1(mut b, "shepherds_pie_block", "servings_4")
+    b.add_block(FD_NS, "shepherds_pie_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl | cmp, f4, 0xC89648FFu32))
+    fd_snd(mut b, "shepherds_pie_block", .Wood)
+    fd_register_feast4_shapes(mut b, "shepherds_pie_block", tray_q, content.QuarterBox.from_pixels(2i16, 1i16, 2i16, 14i16, 8i16, 14i16))
+    fd_link_prop_h1(mut b, "shepherds_pie_block", h_srv4)
+    fd_bex(mut b, "shepherds_pie_block", fd_solid_pop_extras(0u64))
 
-    let gleam_shape: [content.QuarterBox; 2] = [
+    b.add_block(FD_NS, "gleaming_salad_block", fd_blk(0.5f32, 0.5f32, 12u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl | cmp, f4, 0xE5B848FFu32))
+    fd_snd(mut b, "gleaming_salad_block", .Wood)
+    fd_register_feast4_shapes(
+        mut b, "gleaming_salad_block",
         content.QuarterBox.from_pixels(3i16, 0i16, 3i16, 13i16, 2i16, 13i16),
         content.QuarterBox.from_pixels(2i16, 2i16, 2i16, 14i16, 6i16, 14i16),
-    ]
-    b.add_block(FD_NS, "gleaming_salad_block", fd_blk(0.5f32, 0.5f32, 12u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl, f4, 0xE5B848FFu32))
-    fd_shape_all(mut b, "gleaming_salad_block", def_sk, gleam_shape)
-    fd_link_prop1(mut b, "gleaming_salad_block", "servings_4")
+    )
+    fd_link_prop_h1(mut b, "gleaming_salad_block", h_srv4)
+    fd_bex(mut b, "gleaming_salad_block", fd_solid_pop_extras(0u64))
 
     let med_ns: [content.QuarterBox; 3] = [
         content.QuarterBox.from_pixels(2i16, 1i16, 1i16, 14i16, 3i16, 15i16),
@@ -372,239 +633,399 @@ priv fn fd_register_blocks(mut b: content.ContentPackBuilder) {
         content.QuarterBox.from_pixels(3i16, 0i16, 2i16, 5i16, 2i16, 14i16),
         content.QuarterBox.from_pixels(11i16, 0i16, 2i16, 13i16, 2i16, 14i16),
     ]
-    b.add_block(FD_NS, "rice_roll_medley_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl, f4, 0x8F7748FFu32))
+    b.add_block(FD_NS, "rice_roll_medley_block", fd_blk(0.5f32, 0.5f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sub_tl | cmp, f4, 0x8F7748FFu32))
+    fd_snd(mut b, "rice_roll_medley_block", .Wood)
     fd_shape_all(mut b, "rice_roll_medley_block", def_sk, med_ns)
-    fd_shape_all(mut b, "rice_roll_medley_block", 2u16, med_ns)
-    fd_shape_all(mut b, "rice_roll_medley_block", 3u16, med_ns)
-    fd_shape_all(mut b, "rice_roll_medley_block", 4u16, med_ew)
-    fd_shape_all(mut b, "rice_roll_medley_block", 5u16, med_ew)
-    fd_link_prop1(mut b, "rice_roll_medley_block", "servings_8")
+    let ms: u16 = 0u16
+    while ms <= 8u16 {
+        fd_shape_all(mut b, "rice_roll_medley_block", 2u16 | (ms << 3u16), med_ns)
+        fd_shape_all(mut b, "rice_roll_medley_block", 3u16 | (ms << 3u16), med_ns)
+        fd_shape_all(mut b, "rice_roll_medley_block", 4u16 | (ms << 3u16), med_ew)
+        fd_shape_all(mut b, "rice_roll_medley_block", 5u16 | (ms << 3u16), med_ew)
+        ms += 1u16
+    }
+    fd_link_prop_h1(mut b, "rice_roll_medley_block", h_srv8)
+    fd_bex(mut b, "rice_roll_medley_block", fd_solid_pop_extras(0u64))
 
-    // Canvas signs & hanging canvas signs (17 * 4 = 68 blocks; pending FD-GAP-09 Sign BlockBases)
-    let sign_flags: u32 = plant | content.BLK_WATERLOGGABLE
+    // Canvas signs & hanging canvas signs (17 * 4 = 68 blocks, vanilla 26.4.1 Sign BlockBases).
+    // Dark backgrounds (gray, purple, blue, brown, green, red, black) default to DyeColor.WHITE (0).
+    let sign_flags: u32 = content.BLK_NO_COLLISION | content.BLK_TICKLESS | content.BLK_WATERLOGGABLE
     let pfx: [str; 17] = [
         "", "white_", "orange_", "magenta_", "light_blue_", "yellow_", "lime_", "pink_",
         "gray_", "light_gray_", "cyan_", "purple_", "blue_", "brown_", "green_", "red_", "black_",
     ]
+    let sfx: [str; 17] = [
+        "", "_white", "_orange", "_magenta", "_light_blue", "_yellow", "_lime", "_pink",
+        "_gray", "_light_gray", "_cyan", "_purple", "_blue", "_brown", "_green", "_red", "_black",
+    ]
+    let dark: [bool; 17] = [
+        false, false, false, false, false, false, false, false,
+        true, false, false, true, true, true, true, true, true,
+    ]
     let si: u64 = 0u64
     while si < 17u64 {
         let p: str = pfx[si]
+        let wt: str = "farmersdelight:canvas${sfx[si]}"
         let s_stand: str = "${p}canvas_sign"
         let s_wall: str = "${p}canvas_wall_sign"
         let s_hang: str = "${p}hanging_canvas_sign"
         let s_whang: str = "${p}wall_hanging_canvas_sign"
-        b.add_block(FD_NS, s_stand, fd_blk(1.0f32, 1.0f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sign_flags, wl, 0xD8C69CFFu32))
-        fd_shape_outline_only(mut b, s_stand, def_sk, fd_box1(4i16, 0i16, 4i16, 12i16, 16i16, 12i16))
-        b.add_block(FD_NS, s_wall, fd_blk(1.0f32, 1.0f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sign_flags, f4 | wl, 0xD8C69CFFu32))
-        fd_shape_outline_only(mut b, s_wall, def_sk, fd_box1(0i16, 4i16, 14i16, 16i16, 13i16, 16i16))
-        b.add_block(FD_NS, s_hang, fd_blk(1.0f32, 1.0f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sign_flags, wl, 0xD8C69CFFu32))
-        fd_shape_outline_only(mut b, s_hang, def_sk, fd_box1(1i16, 0i16, 7i16, 15i16, 10i16, 9i16))
-        b.add_block(FD_NS, s_whang, fd_blk(1.0f32, 1.0f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sign_flags, f4 | wl, 0xD8C69CFFu32))
-        fd_shape_outline_only(mut b, s_whang, def_sk, fd_box1(1i16, 0i16, 7i16, 15i16, 10i16, 9i16))
+        let stand_base: content.BlockBase = if dark[si] {
+            content.BlockBase.standing_sign_colored(wt, 0u8)
+        } else {
+            content.BlockBase.standing_sign(wt)
+        }
+        let hang_base: content.BlockBase = if dark[si] {
+            content.BlockBase.ceiling_hanging_sign_colored(wt, 0u8)
+        } else {
+            content.BlockBase.ceiling_hanging_sign(wt)
+        }
+        let sdef: content.BlockDef = fd_blk(1.0f32, 1.0f32, 0u8, content.TOOL_AXE, content.RENDER_CUTOUT, sign_flags, 0u16, 0xD8C69CFFu32)
+        b.add_block_with_base(FD_NS, s_stand, sdef, stand_base)
+        fd_snd(mut b, s_stand, .Wood)
+        b.add_block_with_base(FD_NS, s_wall, sdef, content.BlockBase.wall_sign("farmersdelight:${s_stand}"))
+        fd_snd(mut b, s_wall, .Wood)
+        b.add_block_with_base(FD_NS, s_hang, sdef, hang_base)
+        fd_snd(mut b, s_hang, .HangingSign)
+        b.add_block_with_base(FD_NS, s_whang, sdef, content.BlockBase.wall_hanging_sign("farmersdelight:${s_hang}"))
+        fd_snd(mut b, s_whang, .HangingSign)
         si += 1u64
     }
 }
 
-priv fn fd_add_tab_item(mut b: content.ContentPackBuilder, path: str, def: content.ItemDef) {
+priv fn fd_push_stew(mut ex: content.ItemExtras, eff_id: str, seconds: i32) {
+    ex.stew_effects.push(content.ItemExtraEffect {
+        effect_id: eff_id.clone()
+        duration_ticks: seconds * 20i32
+        amplifier: 0u16
+        chance_bps: 10000u16
+        flags: 0u8
+    })
+}
+
+priv fn fd_apply_item_extras(mut b: content.ContentPackBuilder, cat: FdCatalog, path: str) {
+    let h: u64 = fd_hash(path)
+    let ex: content.ItemExtras = content.item_extras_empty()
+
+    if cat.compost_bps.lookup(h) is .Some(cbps) {
+        ex.compost_chance_bps = cbps
+    }
+    if cat.fuel_ticks.lookup(h) is .Some(ft) {
+        ex.fuel_burn_ticks = ft
+    }
+    if cat.villager_food.lookup(h) is .Some(vf) {
+        ex.villager_food = vf
+    }
+    if cat.food_by_hash.lookup(h) is .Some(fs) {
+        let is_zero_drink: bool = fs.is_drink && fs.nutrition == 0u16
+        if fs.always_edible && !is_zero_drink {
+            ex.flags = ex.flags | content.MITX_FLAG_ALWAYS_EDIBLE
+        }
+        if fs.is_drink {
+            ex.flags = ex.flags | content.MITX_FLAG_HAS_CONSUMABLE | content.MITX_FLAG_NO_CONSUME_PARTICLES
+            ex.use_anim = content.USE_ANIM_DRINK
+        }
+        if fs.eat_ticks != 32u16 || fs.is_drink {
+            ex.flags = ex.flags | content.MITX_FLAG_HAS_CONSUMABLE
+            ex.consume_seconds = fs.eat_ticks.to_f32() / 20.0f32
+        }
+        if fs.remainder_hash != 0u64 {
+            let rid: str = fd_remainder_id_str(fs.remainder_hash)
+            if !rid.is_empty() {
+                ex.use_remainder = rid.clone()
+                ex.craft_remainder = rid.clone()
+            }
+        }
+        if fs.effect_hash != 0u64 && fs.effect_dur > 0i32 {
+            let eid: str = fd_effect_id_str(fs.effect_hash)
+            if !eid.is_empty() {
+                ex.flags = ex.flags | content.MITX_FLAG_HAS_CONSUMABLE
+                let hide_p: bool = fs.effect_hash == fd_hash("nourishment") || fs.effect_hash == mc_hash("speed")
+                let eflags: u8 = if hide_p { content.MITX_EFF_HIDE_PARTICLES } else { 0u8 }
+                ex.consume_effects.push(content.ItemExtraEffect {
+                    effect_id: eid.clone()
+                    duration_ticks: fs.effect_dur
+                    amplifier: fs.effect_amp.to_u16()
+                    chance_bps: if fs.effect_chance_bps > 0u16 { fs.effect_chance_bps } else { 10000u16 }
+                    flags: eflags
+                })
+            }
+        }
+    }
+
+    // Knives: custom mineable tag, no creative break, 1 dmg/block, 1 dmg/attack, -0.1 knockback, repairable.
+    if path == "flint_knife" || path == "iron_knife" || path == "diamond_knife" || path == "netherite_knife" || path == "golden_knife" {
+        ex.flags = ex.flags
+            | content.MITX_FLAG_NO_CREATIVE_DESTROY
+            | content.MITX_FLAG_HAS_TOOL_DAMAGE
+            | content.MITX_FLAG_HAS_WEAPON_DAMAGE
+            | content.MITX_FLAG_HAS_ATTACK_KNOCKBACK
+        ex.tool_damage_per_block = 1u8
+        ex.weapon_damage_per_attack = 1u8
+        ex.attack_knockback_milli = -100i16
+        ex.mineable_tag = "farmersdelight:mineable/knife".clone()
+        ex.repair_id = if path == "flint_knife" {
+            "minecraft:flint".clone()
+        } else if path == "iron_knife" {
+            "#minecraft:iron_tool_materials".clone()
+        } else if path == "diamond_knife" {
+            "#minecraft:diamond_tool_materials".clone()
+        } else if path == "netherite_knife" {
+            "#minecraft:netherite_tool_materials".clone()
+        } else {
+            "#minecraft:gold_tool_materials".clone()
+        }
+    } else if path == "skillet" {
+        ex.flags = ex.flags
+            | content.MITX_FLAG_NO_CREATIVE_DESTROY
+            | content.MITX_FLAG_HAS_WEAPON_DAMAGE
+            | content.MITX_FLAG_HAS_ATTACK_KNOCKBACK
+        ex.weapon_damage_per_attack = 1u8
+        ex.attack_knockback_milli = 1000i16
+        ex.repair_id = "#minecraft:iron_tool_materials".clone()
+        ex.block_id = "farmersdelight:skillet".clone()
+        ex.continuous_use_ticks = 72000u32
+        ex.use_anim = content.USE_ANIM_NONE
+    } else if path == "rice" {
+        ex.flags = ex.flags | content.MITX_FLAG_USE_ITEM_DESC_PREFIX
+        ex.block_id = "farmersdelight:rice".clone()
+    } else if path == "cabbage_seeds" {
+        ex.flags = ex.flags | content.MITX_FLAG_USE_ITEM_DESC_PREFIX
+        ex.block_id = "farmersdelight:cabbages".clone()
+    } else if path == "tomato_seeds" {
+        ex.flags = ex.flags | content.MITX_FLAG_USE_ITEM_DESC_PREFIX
+        ex.block_id = "farmersdelight:budding_tomatoes".clone()
+    } else if path == "onion" {
+        ex.flags = ex.flags | content.MITX_FLAG_USE_ITEM_DESC_PREFIX
+        ex.block_id = "farmersdelight:onions".clone()
+    } else if path == "debug_pumpkin_pie" {
+        ex.flags = ex.flags | content.MITX_FLAG_USE_ITEM_DESC_PREFIX
+        ex.block_id = "farmersdelight:pumpkin_pie".clone()
+    } else if path == "wild_rice" {
+        ex.flags = ex.flags | content.MITX_FLAG_DOUBLE_HIGH
+    } else if path == "wild_cabbages" {
+        fd_push_stew(mut ex, "minecraft:strength", 6i32)
+    } else if path == "wild_onions" {
+        fd_push_stew(mut ex, "minecraft:fire_resistance", 6i32)
+    } else if path == "wild_tomatoes" {
+        fd_push_stew(mut ex, "minecraft:poison", 10i32)
+    } else if path == "wild_carrots" {
+        fd_push_stew(mut ex, "minecraft:mining_fatigue", 6i32)
+    } else if path == "wild_potatoes" {
+        fd_push_stew(mut ex, "minecraft:nausea", 8i32)
+    } else if path == "wild_beetroots" {
+        fd_push_stew(mut ex, "minecraft:water_breathing", 8i32)
+    }
+
+    if !content.item_extras_is_empty(ex) {
+        let _: bool = b.set_item_extras(FD_NS, path, ex)
+    }
+}
+
+priv fn fd_add_tab_item(mut b: content.ContentPackBuilder, cat: FdCatalog, path: str, def: content.ItemDef) {
     b.add_item_in_tab(FD_NS, path, def, FD_NS, FD_TAB_PATH)
+    fd_apply_item_extras(mut b, cat, path)
 }
 
 priv fn fd_register_items(mut b: content.ContentPackBuilder) {
+    let cat: FdCatalog = FdCatalog.new()
     let ua: u32 = content.CREATIVE_TAB_UNASSIGNED
-    fd_add_tab_item(mut b, "stove", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cooking_pot", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "skillet", fd_item(1u16, 250u32, content.ITEM_WEAPON, 8.0f32, -3.1f32, 0.0f32, 2u8, 14u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cutting_board", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "wooden_basket", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "bamboo_basket", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "carrot_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "potato_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "beetroot_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cabbage_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "tomato_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "onion_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rice_bale", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rice_bag", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "straw_bale", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "safety_net", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "oak_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "spruce_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "birch_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "jungle_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "acacia_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "dark_oak_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "mangrove_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cherry_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "bamboo_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "crimson_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "warped_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "tatami", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "full_tatami_mat", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "half_tatami_mat", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "canvas_rug", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rope_fence", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rope_fence_gate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "organic_compost", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rich_soil", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rich_soil_farmland", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rope", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "white_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "white_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "light_gray_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "light_gray_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "gray_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "gray_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "black_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "black_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "brown_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "brown_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "red_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "red_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "orange_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "orange_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "yellow_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "yellow_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "lime_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "lime_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "green_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "green_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cyan_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cyan_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "light_blue_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "light_blue_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "blue_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "blue_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "purple_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "purple_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "magenta_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "magenta_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "pink_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "pink_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "flint_knife", fd_item(1u16, 131u32, content.ITEM_WEAPON, 2.5f32, -2.0f32, 4.0f32, 0u8, 5u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "iron_knife", fd_item(1u16, 250u32, content.ITEM_WEAPON, 3.5f32, -2.0f32, 6.0f32, 2u8, 14u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "diamond_knife", fd_item(1u16, 1561u32, content.ITEM_WEAPON, 4.5f32, -2.0f32, 8.0f32, 3u8, 10u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "netherite_knife", fd_item(1u16, 2031u32, content.ITEM_WEAPON, 5.5f32, -2.0f32, 9.0f32, 4u8, 15u16, 0u16, 0.0f32, content.ITEM_FIREPROOF, ua))
-    fd_add_tab_item(mut b, "golden_knife", fd_item(1u16, 32u32, content.ITEM_WEAPON, 1.5f32, -2.0f32, 12.0f32, 0u8, 22u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "straw", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "canvas", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "tree_bark", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "sandy_shrub", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "wild_cabbages", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "wild_onions", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "wild_tomatoes", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "wild_carrots", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "wild_potatoes", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "wild_beetroots", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "wild_rice", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "brown_mushroom_colony", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "red_mushroom_colony", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cabbage", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.4f32, 0u32, ua))
-    fd_add_tab_item(mut b, "tomato", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "onion", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.4f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rice_panicle", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rice", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cabbage_seeds", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "tomato_seeds", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rotten_tomato", fd_item(16u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "fried_egg", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.4f32, 0u32, ua))
-    fd_add_tab_item(mut b, "milk_bottle", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "hot_cocoa", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "apple_cider", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "melon_juice", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "tomato_sauce", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.4f32, 0u32, ua))
-    fd_add_tab_item(mut b, "wheat_dough", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "raw_pasta", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "pumpkin_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cabbage_leaf", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.4f32, 0u32, ua))
-    fd_add_tab_item(mut b, "minced_beef", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "beef_patty", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "chicken_cuts", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cooked_chicken_cuts", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.6f32, 0u32, ua))
-    fd_add_tab_item(mut b, "bacon", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cooked_bacon", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cod_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.1f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cooked_cod_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.5f32, 0u32, ua))
-    fd_add_tab_item(mut b, "salmon_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.1f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cooked_salmon_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "mutton_chops", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cooked_mutton_chops", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "ham", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 5u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "smoked_ham", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "pie_crust", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.2f32, 0u32, ua))
-    fd_add_tab_item(mut b, "apple_pie", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "sweet_berry_cheesecake", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "chocolate_pie", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cake_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.1f32, 0u32, ua))
-    fd_add_tab_item(mut b, "apple_pie_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "sweet_berry_cheesecake_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "chocolate_pie_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "pumpkin_pie_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
-    fd_add_tab_item(mut b, "sweet_berry_cookie", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.1f32, 0u32, ua))
-    fd_add_tab_item(mut b, "honey_cookie", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.1f32, 0u32, ua))
-    fd_add_tab_item(mut b, "melon_popsicle", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.2f32, 0u32, ua))
-    fd_add_tab_item(mut b, "glow_berry_custard", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 7u16, 0.6f32, 0u32, ua))
-    fd_add_tab_item(mut b, "fruit_salad", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 6u16, 0.6f32, 0u32, ua))
-    fd_add_tab_item(mut b, "mixed_salad", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 6u16, 0.6f32, 0u32, ua))
-    fd_add_tab_item(mut b, "nether_salad", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 5u16, 0.4f32, 0u32, ua))
-    fd_add_tab_item(mut b, "barbecue_stick", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 8u16, 0.9f32, 0u32, ua))
-    fd_add_tab_item(mut b, "egg_sandwich", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 8u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "chicken_sandwich", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "hamburger", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 11u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "bacon_sandwich", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "mutton_wrap", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "dumplings", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 8u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "stuffed_potato", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.7f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cabbage_rolls", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 5u16, 0.5f32, 0u32, ua))
-    fd_add_tab_item(mut b, "salmon_roll", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 7u16, 0.6f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cod_roll", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 7u16, 0.6f32, 0u32, ua))
-    fd_add_tab_item(mut b, "kelp_roll", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.5f32, 0u32, ua))
-    fd_add_tab_item(mut b, "kelp_roll_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 6u16, 0.5f32, 0u32, ua))
-    fd_add_tab_item(mut b, "cooked_rice", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 6u16, 0.4f32, 0u32, ua))
-    fd_add_tab_item(mut b, "bone_broth", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 8u16, 0.7f32, 0u32, ua))
-    fd_add_tab_item(mut b, "beef_stew", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "chicken_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "vegetable_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "fish_stew", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "fried_rice", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "pumpkin_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "baked_cod_stew", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "noodle_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "onion_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "bacon_and_eggs", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.6f32, 0u32, ua))
-    fd_add_tab_item(mut b, "pasta_with_meatballs", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "pasta_with_mutton_chop", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "mushroom_rice", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "roasted_mutton_chops", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "vegetable_noodles", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "steak_and_potatoes", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
-    fd_add_tab_item(mut b, "ratatouille", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.6f32, 0u32, ua))
-    fd_add_tab_item(mut b, "squid_ink_pasta", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "grilled_salmon", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "roast_chicken_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "roast_chicken", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "stuffed_pumpkin_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "stuffed_pumpkin", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "honey_glazed_ham_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "honey_glazed_ham", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "shepherds_pie_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "shepherds_pie", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "gleaming_salad_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "gleaming_salad", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
-    fd_add_tab_item(mut b, "rice_roll_medley_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
-    fd_add_tab_item(mut b, "dog_food", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.2f32, 0u32, ua))
-    fd_add_tab_item(mut b, "horse_feed", fd_item(16u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "stove", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cooking_pot", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "skillet", fd_item(1u16, 250u32, content.ITEM_WEAPON, 8.0f32, -3.1f32, 0.0f32, 2u8, 14u16, 0u16, 0.0f32, content.ITEM_USE_ON_HOOK, ua))
+    fd_add_tab_item(mut b, cat, "cutting_board", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "wooden_basket", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "bamboo_basket", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "carrot_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "potato_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "beetroot_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cabbage_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "tomato_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "onion_crate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rice_bale", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rice_bag", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "straw_bale", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "safety_net", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "oak_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "spruce_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "birch_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "jungle_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "acacia_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "dark_oak_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "mangrove_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cherry_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "bamboo_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "crimson_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "warped_cabinet", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "tatami", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "full_tatami_mat", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "half_tatami_mat", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "canvas_rug", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rope_fence", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rope_fence_gate", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "organic_compost", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rich_soil", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rich_soil_farmland", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rope", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "white_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "white_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "light_gray_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "light_gray_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "gray_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "gray_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "black_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "black_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "brown_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "brown_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "red_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "red_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "orange_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "orange_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "yellow_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "yellow_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "lime_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "lime_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "green_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "green_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cyan_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cyan_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "light_blue_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "light_blue_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "blue_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "blue_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "purple_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "purple_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "magenta_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "magenta_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "pink_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "pink_hanging_canvas_sign", fd_item(16u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "flint_knife", fd_item(1u16, 131u32, content.ITEM_WEAPON, 2.5f32, -2.0f32, 4.0f32, 0u8, 5u16, 0u16, 0.0f32, content.ITEM_USE_ON_HOOK, ua))
+    fd_add_tab_item(mut b, cat, "iron_knife", fd_item(1u16, 250u32, content.ITEM_WEAPON, 3.5f32, -2.0f32, 6.0f32, 2u8, 14u16, 0u16, 0.0f32, content.ITEM_USE_ON_HOOK, ua))
+    fd_add_tab_item(mut b, cat, "diamond_knife", fd_item(1u16, 1561u32, content.ITEM_WEAPON, 4.5f32, -2.0f32, 8.0f32, 3u8, 10u16, 0u16, 0.0f32, content.ITEM_USE_ON_HOOK, ua))
+    fd_add_tab_item(mut b, cat, "netherite_knife", fd_item(1u16, 2031u32, content.ITEM_WEAPON, 5.5f32, -2.0f32, 9.0f32, 4u8, 15u16, 0u16, 0.0f32, content.ITEM_FIREPROOF | content.ITEM_USE_ON_HOOK, ua))
+    fd_add_tab_item(mut b, cat, "golden_knife", fd_item(1u16, 32u32, content.ITEM_WEAPON, 1.5f32, -2.0f32, 12.0f32, 0u8, 22u16, 0u16, 0.0f32, content.ITEM_USE_ON_HOOK, ua))
+    fd_add_tab_item(mut b, cat, "straw", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "canvas", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "tree_bark", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "sandy_shrub", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "wild_cabbages", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "wild_onions", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "wild_tomatoes", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "wild_carrots", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "wild_potatoes", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "wild_beetroots", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "wild_rice", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "brown_mushroom_colony", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "red_mushroom_colony", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cabbage", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.4f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "tomato", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "onion", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.4f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rice_panicle", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rice", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cabbage_seeds", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "tomato_seeds", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rotten_tomato", fd_item(16u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "fried_egg", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.4f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "milk_bottle", fd_item(16u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "hot_cocoa", fd_item(16u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "apple_cider", fd_item(16u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "melon_juice", fd_item(16u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "tomato_sauce", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.4f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "wheat_dough", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "raw_pasta", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "pumpkin_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cabbage_leaf", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.4f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "minced_beef", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "beef_patty", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "chicken_cuts", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cooked_chicken_cuts", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.6f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "bacon", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cooked_bacon", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cod_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.1f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cooked_cod_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.5f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "salmon_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.1f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cooked_salmon_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "mutton_chops", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 1u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cooked_mutton_chops", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "ham", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 5u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "smoked_ham", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "pie_crust", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.2f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "apple_pie", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "sweet_berry_cheesecake", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "chocolate_pie", fd_item(64u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cake_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.1f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "apple_pie_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "sweet_berry_cheesecake_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "chocolate_pie_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "pumpkin_pie_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.3f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "sweet_berry_cookie", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.1f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "honey_cookie", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 2u16, 0.1f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "melon_popsicle", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 3u16, 0.2f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "glow_berry_custard", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 7u16, 0.6f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "fruit_salad", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 6u16, 0.6f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "mixed_salad", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 6u16, 0.6f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "nether_salad", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 5u16, 0.4f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "barbecue_stick", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 8u16, 0.9f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "egg_sandwich", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 8u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "chicken_sandwich", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "hamburger", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 11u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "bacon_sandwich", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "mutton_wrap", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "dumplings", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 8u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "stuffed_potato", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.7f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cabbage_rolls", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 5u16, 0.5f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "salmon_roll", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 7u16, 0.6f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cod_roll", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 7u16, 0.6f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "kelp_roll", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.5f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "kelp_roll_slice", fd_item(64u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 6u16, 0.5f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "cooked_rice", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 6u16, 0.4f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "bone_broth", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 8u16, 0.7f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "beef_stew", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "chicken_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "vegetable_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "fish_stew", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "fried_rice", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "pumpkin_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "baked_cod_stew", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "noodle_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "onion_soup", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "bacon_and_eggs", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.6f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "pasta_with_meatballs", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "pasta_with_mutton_chop", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "mushroom_rice", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "roasted_mutton_chops", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "vegetable_noodles", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "steak_and_potatoes", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 12u16, 0.8f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "ratatouille", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 10u16, 0.6f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "squid_ink_pasta", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "grilled_salmon", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "roast_chicken_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "roast_chicken", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "stuffed_pumpkin_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "stuffed_pumpkin", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "honey_glazed_ham_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "honey_glazed_ham", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "shepherds_pie_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "shepherds_pie", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "gleaming_salad_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "gleaming_salad", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 14u16, 0.75f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "rice_roll_medley_block", fd_item(1u16, 0u32, content.ITEM_BLOCK_ITEM, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "dog_food", fd_item(16u16, 0u32, content.ITEM_FOOD, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 4u16, 0.2f32, 0u32, ua))
+    fd_add_tab_item(mut b, cat, "horse_feed", fd_item(16u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, ua))
     b.add_item(FD_NS, "debug_pumpkin_pie", fd_item(64u16, 0u32, content.ITEM_PLAIN, 0.0f32, 0.0f32, 0.0f32, 0u8, 0u16, 0u16, 0.0f32, 0u32, content.CREATIVE_TAB_HIDDEN))
+    fd_apply_item_extras(mut b, cat, "debug_pumpkin_pie")
 }
 
 priv fn fd_register_misc(mut b: content.ContentPackBuilder) {
     // Creative tab linked to farmersdelight:stove by id_hash (multi-mod safe).
     b.add_creative_tab_with_icon(FD_NS, FD_TAB_PATH, "itemGroup.farmersdelight", content.CreativeTabDef { id_hash: 0u64, name_off: 0u32, name_len: 0u32, title_off: 0u32, title_len: 0u32, icon_item_id: content.CREATIVE_TAB_ICON_NONE, sort_order: 0u16, flags: 0u16 }, FD_NS, "stove")
-    // Entity: rotten_tomato (0.25x0.25, pending FD-GAP-08 ThrowableItemProjectile base).
+    // Entity: rotten_tomato (0.25x0.25 ThrowableItemProjectile + ThrownItemRenderer + auto-dispenser).
     b.add_entity(FD_NS, "rotten_tomato", content.EntityDef { id_hash: 0u64, name_off: 0u32, name_len: 0u32, width: 0.25f32, height: 0.25f32, eye_height: 0.125f32, max_hp: 1.0f32, move_speed: 0.0f32, attack_dmg: 0.0f32, armor: 0.0f32, tracking_range: 4u16, update_interval: 10u8, spawn_group: content.SPAWN_MISC, flags: content.ENT_SUMMONABLE | content.ENT_SAVEABLE, model_id: 0u32 })
+    let _: bool = b.set_entity_thrown_item(FD_NS, "rotten_tomato", fd_hash("rotten_tomato"), 0.0f32, fd_hash("entity.rotten_tomato.hit"), 8u8, 0.03f32)
     // Status effects: nourishment (0xF3B300) and comfort (0xDDF3F5 = 14545909).
-    b.add_effect(FD_NS, "nourishment", content.EffectDef { id_hash: 0u64, name_off: 0u32, name_len: 0u32, color_rgba: 0xF3B300FFu32, category: content.EFF_BENEFICIAL, is_instant: false, tick_interval: 1u32, flags: 0u32 })
+    b.add_effect(FD_NS, "nourishment", content.EffectDef { id_hash: 0u64, name_off: 0u32, name_len: 0u32, color_rgba: 0xF3B300FFu32, category: content.EFF_BENEFICIAL, is_instant: false, tick_interval: 1u32, flags: content.EFF_FLAG_ALLOW_ALWAYS_EAT })
     b.add_effect(FD_NS, "comfort", content.EffectDef { id_hash: 0u64, name_off: 0u32, name_len: 0u32, color_rgba: 0xDDF3F5FFu32, category: content.EFF_BENEFICIAL, is_instant: false, tick_interval: 80u32, flags: 0u32 })
     // Enchantment: backstabbing (explicit JSON also in data/farmersdelight/enchantment/backstabbing.json).
     b.add_enchantment(FD_NS, "backstabbing", content.EnchantmentDef { id_hash: 0u64, name_off: 0u32, name_len: 0u32, min_level: 1u8, max_level: 3u8, weight: 5u16, min_cost_base: 15u16, min_cost_per_lvl: 9u16, max_cost_base: 50u16, max_cost_per_lvl: 8u16, anvil_cost: 2u16, target_mask: 1u16, flags: 0u32, exclusive_group: 0u32 })
@@ -637,7 +1058,7 @@ priv fn fd_register_misc(mut b: content.ContentPackBuilder) {
     b.add_sound(FD_NS, "item.skillet.attack.weak", "", content.SoundDef { id_hash: 0u64, name_off: 0u32, name_len: 0u32, subtitle_off: 0u32, subtitle_len: 0u32, volume: 1.0f32, pitch: 1.0f32, range: 0.0f32, flags: 0u32 })
 }
 
-/// Builds the complete `MCNT` v1 content definition blob (with `MSH2`, `MBSP`, and `MBLB`).
+/// Builds the complete `MCNT` v1 content definition blob (with `MSH2`, `MBSP`, `MBLB`, `MBLX`, `MITX`, and `MENB`).
 pub fn build_content_defs() -> Vec<u8> {
     let b: content.ContentPackBuilder = content.ContentPackBuilder.new()
     fd_register_state_props(mut b)

@@ -28,8 +28,9 @@ pub const FD_ENCHANT_COUNT: u32 = 1u32
 pub const FD_DAMAGE_TYPE_COUNT: u32 = 1u32
 
 /// Combined capability mask matching `marrow.blood`.
-/// (WorldRead=1, WorldWrite=2, Input=3, Hud=4, Assets=5, Net=6, Gen=7, Machine=8, Save=12).
-pub const FD_CAPS_MASK: u64 = (1u64 << 1u64)
+/// (Render=0, WorldRead=1, WorldWrite=2, Input=3, Hud=4, Assets=5, Net=6, Gen=7, Machine=8, Save=12).
+pub const FD_CAPS_MASK: u64 = (1u64 << 0u64)
+    | (1u64 << 1u64)
     | (1u64 << 2u64)
     | (1u64 << 3u64)
     | (1u64 << 4u64)
@@ -61,6 +62,12 @@ pub const FD_HOOKS_MASK: u64 = wire.HOOK_INIT
     | wire.HOOK_COMBAT_DAMAGE
     | wire.HOOK_ITEM_ACTION
     | wire.HOOK_CONFIG_RELOAD
+    | wire.HOOK_WORLD_RENDER_INSTANCED
+    | wire.HOOK_EFFECT_TICK
+    | wire.HOOK_LOOT_MODIFY
+    | wire.HOOK_HUD_PHASE
+    | wire.HOOK_ITEM_TOOLTIP
+    | wire.HOOK_ENTITY_INTERACT
 
 /// No screen currently open.
 pub const SCREEN_NONE: u16 = 0u16
@@ -1508,4 +1515,202 @@ pub fn food_effect_tooltip_line(spec: FoodSpec) -> str {
     } else {
         "${name} (${mins}:${pad}${rem})"
     }
+}
+
+/// Resolves a known Farmer's Delight food-effect `xxh64` hash back to its canonical `ns:path` ID.
+pub fn fd_effect_id_str(h: u64) -> str {
+    if h == fd_hash("nourishment") { return "farmersdelight:nourishment" }
+    if h == fd_hash("comfort") { return "farmersdelight:comfort" }
+    if h == mc_hash("speed") { return "minecraft:speed" }
+    if h == mc_hash("regeneration") { return "minecraft:regeneration" }
+    if h == mc_hash("absorption") { return "minecraft:absorption" }
+    if h == mc_hash("glowing") { return "minecraft:glowing" }
+    if h == mc_hash("hunger") { return "minecraft:hunger" }
+    if h == mc_hash("nausea") { return "minecraft:nausea" }
+    ""
+}
+
+/// Resolves a known Farmer's Delight food-effect `xxh64` hash to its English display name.
+pub fn fd_effect_display_name(h: u64) -> str {
+    if h == fd_hash("nourishment") { return "Nourishment" }
+    if h == fd_hash("comfort") { return "Comfort" }
+    if h == mc_hash("speed") { return "Speed" }
+    if h == mc_hash("regeneration") { return "Regeneration" }
+    if h == mc_hash("absorption") { return "Absorption" }
+    if h == mc_hash("glowing") { return "Glowing" }
+    if h == mc_hash("hunger") { return "Hunger" }
+    if h == mc_hash("nausea") { return "Nausea" }
+    ""
+}
+
+/// Resolves a known container remainder `xxh64` hash back to its canonical `ns:path` ID.
+pub fn fd_remainder_id_str(h: u64) -> str {
+    if h == mc_hash("bowl") { return "minecraft:bowl" }
+    if h == mc_hash("glass_bottle") { return "minecraft:glass_bottle" }
+    if h == mc_hash("bucket") { return "minecraft:bucket" }
+    ""
+}
+
+/// Formats a tick duration as `MM:SS` matching vanilla `MobEffectUtil.formatDuration`.
+pub fn fd_format_duration_mmss(ticks: i32) -> str {
+    let t: i32 = if ticks > 0i32 { ticks } else { 0i32 }
+    let secs: u64 = (t / 20i32).to_u64()
+    let mins: u64 = secs / 60u64
+    let rem: u64 = secs % 60u64
+    let mp: str = if mins < 10u64 { "0" } else { "" }
+    let sp: str = if rem < 10u64 { "0" } else { "" }
+    "${mp}${mins}:${sp}${rem}"
+}
+
+/// Returns `true` when `h` is a harmful vanilla `MobEffect` (used by `hot_cocoa`).
+pub fn fd_is_harmful_effect(h: u64) -> bool {
+    h == mc_hash("slowness")
+        || h == mc_hash("mining_fatigue")
+        || h == mc_hash("instant_damage")
+        || h == mc_hash("nausea")
+        || h == mc_hash("blindness")
+        || h == mc_hash("hunger")
+        || h == mc_hash("weakness")
+        || h == mc_hash("poison")
+        || h == mc_hash("wither")
+        || h == mc_hash("levitation")
+        || h == mc_hash("unluck")
+        || h == mc_hash("darkness")
+        || h == mc_hash("wind_charged")
+        || h == mc_hash("weaving")
+        || h == mc_hash("oozing")
+        || h == mc_hash("infested")
+}
+
+/// Returns `true` for Farmer's Delight `PlaceableItem` blocks (3 pies and 6 feasts).
+pub fn fd_is_placeable_item(h: u64) -> bool {
+    h == fd_hash("apple_pie")
+        || h == fd_hash("sweet_berry_cheesecake")
+        || h == fd_hash("chocolate_pie")
+        || h == fd_hash("roast_chicken_block")
+        || h == fd_hash("stuffed_pumpkin_block")
+        || h == fd_hash("honey_glazed_ham_block")
+        || h == fd_hash("shepherds_pie_block")
+        || h == fd_hash("gleaming_salad_block")
+        || h == fd_hash("rice_roll_medley_block")
+}
+
+/// Returns `true` for items that show a food-effect line in upstream `ConsumableItem`/`DrinkableItem`.
+pub fn fd_shows_food_effect_tooltip(item_hash: u64, spec: FoodSpec) -> bool {
+    if spec.effect_hash == 0u64 || spec.effect_dur <= 0i32 {
+        return false
+    }
+    // Upstream omits effect tooltips on plain raw items and `nether_salad` (`hasFoodEffectTooltip = false`).
+    if item_hash == fd_hash("nether_salad")
+        || item_hash == fd_hash("wheat_dough")
+        || item_hash == fd_hash("raw_pasta")
+        || item_hash == fd_hash("chicken_cuts")
+    {
+        return false
+    }
+    true
+}
+
+/// Returns the matching vanilla candle item hash for any of the 17 `*_candle_cake` blocks, or `0`.
+pub fn fd_candle_for_cake(bh: u64) -> u64 {
+    if bh == mc_hash("candle_cake") { return mc_hash("candle") }
+    if bh == mc_hash("white_candle_cake") { return mc_hash("white_candle") }
+    if bh == mc_hash("orange_candle_cake") { return mc_hash("orange_candle") }
+    if bh == mc_hash("magenta_candle_cake") { return mc_hash("magenta_candle") }
+    if bh == mc_hash("light_blue_candle_cake") { return mc_hash("light_blue_candle") }
+    if bh == mc_hash("yellow_candle_cake") { return mc_hash("yellow_candle") }
+    if bh == mc_hash("lime_candle_cake") { return mc_hash("lime_candle") }
+    if bh == mc_hash("pink_candle_cake") { return mc_hash("pink_candle") }
+    if bh == mc_hash("gray_candle_cake") { return mc_hash("gray_candle") }
+    if bh == mc_hash("light_gray_candle_cake") { return mc_hash("light_gray_candle") }
+    if bh == mc_hash("cyan_candle_cake") { return mc_hash("cyan_candle") }
+    if bh == mc_hash("purple_candle_cake") { return mc_hash("purple_candle") }
+    if bh == mc_hash("blue_candle_cake") { return mc_hash("blue_candle") }
+    if bh == mc_hash("brown_candle_cake") { return mc_hash("brown_candle") }
+    if bh == mc_hash("green_candle_cake") { return mc_hash("green_candle") }
+    if bh == mc_hash("red_candle_cake") { return mc_hash("red_candle") }
+    if bh == mc_hash("black_candle_cake") { return mc_hash("black_candle") }
+    0u64
+}
+
+/// Returns `true` when `type_hash` belongs to `#farmersdelight:dog_food_users`.
+pub fn fd_is_dog_food_user(type_hash: u64) -> bool {
+    type_hash == mc_hash("wolf")
+}
+
+/// Returns `true` when `type_hash` belongs to `#farmersdelight:horse_feed_users`.
+pub fn fd_is_horse_feed_user(type_hash: u64) -> bool {
+    type_hash == mc_hash("horse")
+        || type_hash == mc_hash("skeleton_horse")
+        || type_hash == mc_hash("zombie_horse")
+        || type_hash == mc_hash("donkey")
+        || type_hash == mc_hash("mule")
+        || type_hash == mc_hash("llama")
+}
+
+/// Returns `true` when a block state name belongs to `#farmersdelight:unaffected_by_rich_soil`.
+pub fn fd_is_unaffected_by_rich_soil(sn: str) -> bool {
+    sn.starts_with("minecraft:grass_block")
+        || sn.starts_with("minecraft:short_grass")
+        || sn.starts_with("minecraft:moss_block")
+        || sn.starts_with("minecraft:crimson_nylium")
+        || sn.starts_with("minecraft:warped_nylium")
+        || sn.starts_with("minecraft:fern")
+        || sn.starts_with("minecraft:twisting_vines")
+        || sn.starts_with("minecraft:big_dripleaf")
+        || sn.starts_with("minecraft:pink_petals")
+        || sn.starts_with("minecraft:sunflower")
+        || sn.starts_with("minecraft:lilac")
+        || sn.starts_with("minecraft:peony")
+        || sn.starts_with("minecraft:rose_bush")
+        || sn.starts_with("minecraft:pitcher_plant")
+        || sn.starts_with("farmersdelight:sandy_shrub")
+        || sn.starts_with("farmersdelight:brown_mushroom_colony")
+        || sn.starts_with("farmersdelight:red_mushroom_colony")
+        || sn.starts_with("farmersdelight:wild_")
+}
+
+/// Returns `true` when `item_hash` is a 3D block item rendered upright on a Cutting Board
+/// (logs, wood, stems, hyphae, planks, pumpkin, melon, bricks, stone, etc., excluding `flat_on_cutting_board`).
+pub fn fd_is_3d_block_on_board(cat: FdCatalog, item_hash: u64) -> bool {
+    if item_hash == mc_hash("trident") || item_hash == mc_hash("spyglass") {
+        return false
+    }
+    let id: str = FdCatalog.item_id(cat, item_hash)
+    if id.is_empty() {
+        return false
+    }
+    id.ends_with("_log")
+        || id.ends_with("_wood")
+        || id.ends_with("_stem")
+        || id.ends_with("_hyphae")
+        || id.ends_with("_block")
+        || id.ends_with("_planks")
+        || id.ends_with("_bricks")
+        || id.ends_with("_slab")
+        || id.ends_with("_stairs")
+        || id.ends_with("_trapdoor")
+        || id.ends_with("_crate")
+        || id.ends_with("_bale")
+        || id.ends_with("_cabinet")
+        || id == "minecraft:pumpkin"
+        || id == "minecraft:carved_pumpkin"
+        || id == "minecraft:melon"
+        || id == "minecraft:clay"
+        || id == "minecraft:gravel"
+        || id == "minecraft:stone"
+        || id == "minecraft:deepslate"
+        || id == "minecraft:bricks"
+        || id == "minecraft:quartz_block"
+        || id == "minecraft:amethyst_block"
+        || id == "minecraft:nether_bricks"
+        || id == "minecraft:cake"
+        || id == "farmersdelight:rice_bag"
+        || id == "farmersdelight:tatami"
+}
+
+/// Returns `true` for pickaxes and hoes (carved at `225` deg on a Cutting Board).
+pub fn fd_is_pick_or_hoe(cat: FdCatalog, item_hash: u64) -> bool {
+    let tk: u8 = FdCatalog.tool_of(cat, item_hash)
+    tk == TOOL_PICKAXE || tk == TOOL_HOE
 }

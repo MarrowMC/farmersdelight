@@ -1,12 +1,17 @@
 // Unofficial Marrow port of vectorwing/FarmersDelight (MIT).
+// Not made by, endorsed by, or affiliated with vectorwing.
 Mod {
     id: "farmersdelight"
     name: "Farmer's Delight (Unofficial Marrow Port)"
     version: "0.0.1"
     side: .Both
-    sdk: "^0.3.6"
+    sdk: "^0.3.7"
     mc: ["26.4.1"]
-    caps: [.Machine, .WorldRead, .WorldWrite, .Hud, .Input, .Assets, .Net, .Gen, .Save]
+    license: "MIT"
+    authors: ["MarrowMC", "vectorwing (upstream)"]
+    repo: "https://github.com/MarrowMC/farmersdelight"
+    description: "Cozy cooking, farming, rich soil, feasts, knives, canvas signs, and kitchen blocks."
+    caps: [.Render, .Machine, .WorldRead, .WorldWrite, .Hud, .Input, .Assets, .Net, .Gen, .Save]
     hooks: [
         .Init,
         .Shutdown,
@@ -14,6 +19,9 @@ Mod {
         .ClientTick,
         .Input,
         .Hud2d,
+        .HudPhase,
+        .ItemTooltip,
+        .WorldRenderInstanced,
         .BlockPlace,
         .BlockBreak,
         .BlockInteract,
@@ -28,7 +36,13 @@ Mod {
         .NetS2c,
         .CombatDamage,
         .ItemAction,
+        .EffectTick,
+        .LootModify,
+        .EntityInteract,
         .ConfigReload,
+        .PortIo,
+        .CraftEval,
+        .BlockEvent,
     ]
     deps: []
 }

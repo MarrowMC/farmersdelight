@@ -1,21 +1,9 @@
 {
   "replace": false,
   "values": [
-    {
-      "id": "farmersdelight:wandering_trader/common/emerald_cabbage_seeds",
-      "required": false
-    },
-    {
-      "id": "farmersdelight:wandering_trader/common/emerald_tomato_seeds",
-      "required": false
-    },
-    {
-      "id": "farmersdelight:wandering_trader/common/emerald_rice",
-      "required": false
-    },
-    {
-      "id": "farmersdelight:wandering_trader/common/emerald_onion",
-      "required": false
-    }
+    "farmersdelight:wandering_trader/common/emerald_cabbage_seeds",
+    "farmersdelight:wandering_trader/common/emerald_tomato_seeds",
+    "farmersdelight:wandering_trader/common/emerald_rice",
+    "farmersdelight:wandering_trader/common/emerald_onion"
   ]
 }

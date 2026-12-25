@@ -380,6 +380,7 @@ priv fn g_render_recipe_book(
     g_fill(sr_outer.x, sr_outer.y + sr_outer.h - 1.0f32, sr_outer.w, 1.0f32, 0xFFFF_FFFFu32)
     g_fill(sr_outer.x + sr_outer.w - 1.0f32, sr_outer.y, 1.0f32, sr_outer.h, 0xFFFF_FFFFu32)
     let sr: marrow.Rect = marrow.rect(bx + 9.0f32, by + 10.0f32, 98.0f32, 14.0f32)
+    g_fill(sr.x, sr.y, sr.w, sr.h, 0x1E1E_1EFFu32)
     let ir: marrow.InputResult = marrow.Ui.text_edit("fd_rb_search", rui.search, "Search...", 48u32, sr, marrow.EDIT_FLAG_BORDERLESS)
     if ir.changed {
         rui.search = ir.value
@@ -711,55 +712,342 @@ pub fn render_container27_screen(
     act
 }
 
-/// Draws clean-room gilded Nourishment hunger-bar and soft-blue Comfort health-bar overlays
-/// when the player is in Survival/Adventure with no GUI screen open.
-pub fn render_effect_hud_overlays(
+/// Advances a 48-bit Java `LegacyRandomSource` state and returns `nextInt(bound)` for small `bound > 0`.
+@overflow(wrap)
+@budget(max_heap_allocs: 0)
+priv fn g_java_rand_next_int(mut seed: u64, bound: u32) -> i32 {
+    seed = (seed * 0x5DEECE66Du64 + 0xBu64) & 0xFFFF_FFFF_FFFFu64
+    let bits: u64 = seed >> 17u64
+    (bits % bound.to_u64()).to_i32()
+}
+
+/// Initializes a 48-bit Java `LegacyRandomSource` seed (`(raw ^ 0x5DEECE66D) & ((1<<48)-1)`).
+@overflow(wrap)
+@budget(max_heap_allocs: 0)
+priv fn g_java_rand_seed(gui_ticks: i32) -> u64 {
+    let raw: u64 = (gui_ticks.to_i64() * 312871i64).to_u64()
+    (raw ^ 0x5DEECE66Du64) & 0xFFFF_FFFF_FFFFu64
+}
+
+/// Draws a crisp 9x9 clean-room gilded Nourishment hunger shank overlay at integer GUI `(x, y)`,
+/// aligned pixel-for-pixel to vanilla's `food_empty` / `food_half` / `food_full` silhouette
+/// (meat top-left, bone bottom-right).
+/// `state`: `0` = empty gilded rim, `1` = half shank, `2` = full gilded shank.
+priv fn g_draw_nourishment_shank(x: f32, y: f32, state: u8) needs { marrow.Ui } {
+    let rim: u32 = 0x5C3600FFu32
+    let rim_hi: u32 = 0x8A5600FFu32
+    let shade: u32 = 0xC47A00FFu32
+    let gold: u32 = 0xF5B814FFu32
+    let bright: u32 = 0xFFE36BFFu32
+    let shine: u32 = 0xFFF8CCFFu32
+    let bone: u32 = 0xFFF2CCFFu32
+    let bone_s: u32 = 0xD9C28CFFu32
+    let empty_bg: u32 = 0x2E1D06D8u32
+
+    // Exact 9x9 vanilla `food_empty` outline (only outline pixels, never outside the silhouette).
+    g_fill(x + 2.0f32, y + 0.0f32, 2.0f32, 1.0f32, rim_hi)
+    g_fill(x + 1.0f32, y + 1.0f32, 1.0f32, 1.0f32, rim_hi)
+    g_fill(x + 4.0f32, y + 1.0f32, 1.0f32, 1.0f32, rim_hi)
+    g_fill(x + 0.0f32, y + 2.0f32, 1.0f32, 2.0f32, rim_hi)
+    g_fill(x + 5.0f32, y + 2.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 6.0f32, y + 3.0f32, 1.0f32, 3.0f32, rim)
+    g_fill(x + 1.0f32, y + 4.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 2.0f32, y + 5.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 3.0f32, y + 6.0f32, 3.0f32, 1.0f32, rim)
+    g_fill(x + 7.0f32, y + 6.0f32, 2.0f32, 1.0f32, rim)
+    g_fill(x + 6.0f32, y + 7.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 8.0f32, y + 7.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 6.0f32, y + 8.0f32, 2.0f32, 1.0f32, rim)
+
+    if state == 0u8 {
+        g_fill(x + 2.0f32, y + 1.0f32, 2.0f32, 1.0f32, empty_bg)
+        g_fill(x + 1.0f32, y + 2.0f32, 4.0f32, 1.0f32, empty_bg)
+        g_fill(x + 1.0f32, y + 3.0f32, 5.0f32, 1.0f32, empty_bg)
+        g_fill(x + 2.0f32, y + 4.0f32, 4.0f32, 1.0f32, empty_bg)
+        g_fill(x + 3.0f32, y + 5.0f32, 3.0f32, 1.0f32, empty_bg)
+        g_fill(x + 6.0f32, y + 6.0f32, 1.0f32, 1.0f32, empty_bg)
+        g_fill(x + 7.0f32, y + 7.0f32, 1.0f32, 1.0f32, empty_bg)
+        return
+    }
+    if state == 1u8 {
+        // Recessed left bite + gilded right half matching vanilla `food_half`.
+        g_fill(x + 2.0f32, y + 1.0f32, 1.0f32, 1.0f32, empty_bg)
+        g_fill(x + 1.0f32, y + 2.0f32, 1.0f32, 2.0f32, empty_bg)
+        g_fill(x + 2.0f32, y + 3.0f32, 1.0f32, 2.0f32, empty_bg)
+        g_fill(x + 3.0f32, y + 5.0f32, 1.0f32, 1.0f32, empty_bg)
+        g_fill(x + 3.0f32, y + 1.0f32, 1.0f32, 1.0f32, bright)
+        g_fill(x + 2.0f32, y + 2.0f32, 3.0f32, 1.0f32, gold)
+        g_fill(x + 3.0f32, y + 2.0f32, 1.0f32, 1.0f32, shine)
+        g_fill(x + 3.0f32, y + 3.0f32, 3.0f32, 1.0f32, gold)
+        g_fill(x + 3.0f32, y + 4.0f32, 3.0f32, 1.0f32, shade)
+        g_fill(x + 4.0f32, y + 5.0f32, 2.0f32, 1.0f32, shade)
+        g_fill(x + 6.0f32, y + 6.0f32, 1.0f32, 1.0f32, bone)
+        g_fill(x + 7.0f32, y + 7.0f32, 1.0f32, 1.0f32, bone_s)
+        return
+    }
+    // Full gilded drumstick matching vanilla `food_full`.
+    g_fill(x + 2.0f32, y + 1.0f32, 2.0f32, 1.0f32, bright)
+    g_fill(x + 1.0f32, y + 2.0f32, 4.0f32, 1.0f32, gold)
+    g_fill(x + 2.0f32, y + 2.0f32, 2.0f32, 1.0f32, shine)
+    g_fill(x + 1.0f32, y + 3.0f32, 5.0f32, 1.0f32, gold)
+    g_fill(x + 1.0f32, y + 3.0f32, 1.0f32, 1.0f32, bright)
+    g_fill(x + 4.0f32, y + 3.0f32, 1.0f32, 1.0f32, shade)
+    g_fill(x + 2.0f32, y + 4.0f32, 4.0f32, 1.0f32, shade)
+    g_fill(x + 3.0f32, y + 4.0f32, 2.0f32, 1.0f32, gold)
+    g_fill(x + 3.0f32, y + 5.0f32, 3.0f32, 1.0f32, shade)
+    g_fill(x + 6.0f32, y + 6.0f32, 1.0f32, 1.0f32, bone)
+    g_fill(x + 7.0f32, y + 7.0f32, 1.0f32, 1.0f32, bone_s)
+}
+
+/// Draws a crisp 9x9 clean-room Comfort heart rim/sheen overlay at integer GUI `(x, y)`.
+/// `full = true` tints the whole heart; `false` tints the left half only.
+priv fn g_draw_comfort_heart(x: f32, y: f32, full: bool) needs { marrow.Ui } {
+    let rim: u32 = 0xE8F8FBFFu32
+    let tint: u32 = 0xA8E0EE78u32
+    let glow: u32 = 0xFFFFFFE8u32
+    // Left lobe rim + smooth interior sheen (aligned pixel-for-pixel to vanilla `heart/container`).
+    g_fill(x + 2.0f32, y + 0.0f32, 2.0f32, 1.0f32, rim)
+    g_fill(x + 1.0f32, y + 1.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 0.0f32, y + 2.0f32, 1.0f32, 3.0f32, rim)
+    g_fill(x + 1.0f32, y + 5.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 2.0f32, y + 6.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 3.0f32, y + 7.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 4.0f32, y + 8.0f32, 1.0f32, 1.0f32, rim)
+    g_fill(x + 2.0f32, y + 1.0f32, 2.0f32, 1.0f32, tint)
+    g_fill(x + 1.0f32, y + 2.0f32, 4.0f32, 3.0f32, tint)
+    g_fill(x + 2.0f32, y + 5.0f32, 3.0f32, 1.0f32, tint)
+    g_fill(x + 3.0f32, y + 6.0f32, 2.0f32, 1.0f32, tint)
+    g_fill(x + 4.0f32, y + 7.0f32, 1.0f32, 1.0f32, tint)
+    g_fill(x + 2.0f32, y + 2.0f32, 1.0f32, 1.0f32, glow)
+    if full {
+        g_fill(x + 5.0f32, y + 0.0f32, 2.0f32, 1.0f32, rim)
+        g_fill(x + 4.0f32, y + 1.0f32, 1.0f32, 1.0f32, rim)
+        g_fill(x + 7.0f32, y + 1.0f32, 1.0f32, 1.0f32, rim)
+        g_fill(x + 8.0f32, y + 2.0f32, 1.0f32, 3.0f32, rim)
+        g_fill(x + 7.0f32, y + 5.0f32, 1.0f32, 1.0f32, rim)
+        g_fill(x + 6.0f32, y + 6.0f32, 1.0f32, 1.0f32, rim)
+        g_fill(x + 5.0f32, y + 7.0f32, 1.0f32, 1.0f32, rim)
+        g_fill(x + 5.0f32, y + 1.0f32, 2.0f32, 1.0f32, tint)
+        g_fill(x + 5.0f32, y + 2.0f32, 3.0f32, 3.0f32, tint)
+        g_fill(x + 5.0f32, y + 5.0f32, 2.0f32, 1.0f32, tint)
+        g_fill(x + 5.0f32, y + 6.0f32, 1.0f32, 1.0f32, tint)
+    }
+}
+
+/// Renders the gilded Nourishment hunger-bar overlay inside `HUD_PHASE_POST_FOOD`.
+pub fn render_nourishment_hud_phase(
+    ctx: marrow.HudPhaseContext,
     vitals: marrow.PlayerVitals,
-    has_nourishment: bool,
-    has_comfort: bool,
     cfg: FdConfig,
 ) needs { marrow.Ui } {
+    if !cfg.enable_nourishment_hunger_overlay || ctx.vehicle_max_hearts > 0i32 {
+        return
+    }
     if vitals.game_mode != marrow.GAME_MODE_SURVIVAL && vitals.game_mode != marrow.GAME_MODE_ADVENTURE {
         return
     }
-    let (vw, vh) = marrow.Ui.viewport()
-    if !(vw > 200.0f32) || !(vh > 80.0f32) {
+    let right: i32 = ctx.x
+    let top: i32 = ctx.y
+    let seed: u64 = g_java_rand_seed(ctx.gui_ticks)
+    let shake_period: i32 = vitals.food.to_i32() * 3i32 + 1i32
+    let should_shake: bool = !(vitals.saturation > 0.0f32) && shake_period > 0i32 && (ctx.gui_ticks % shake_period) == 0i32
+    let i: u32 = 0u32
+    while i < 10u32 {
+        let y_off: i32 = if should_shake { g_java_rand_next_int(mut seed, 3u32) - 1i32 } else { 0i32 }
+        let x: f32 = (right - i.to_i32() * 8i32 - 9i32).to_f32()
+        let y: f32 = (top + y_off).to_f32()
+        let idx: u32 = i * 2u32 + 1u32
+        let st: u8 = if idx < vitals.food {
+            2u8
+        } else if idx == vitals.food {
+            1u8
+        } else {
+            0u8
+        }
+        g_draw_nourishment_shank(x, y, st)
+        i += 1u32
+    }
+}
+
+/// Renders the Comfort health-bar overlay inside `HUD_PHASE_POST_HEALTH`.
+pub fn render_comfort_hud_phase(
+    ctx: marrow.HudPhaseContext,
+    vitals: marrow.PlayerVitals,
+    has_regen: bool,
+    cfg: FdConfig,
+) needs { marrow.Ui } {
+    if !cfg.enable_comfort_health_overlay || has_regen || vitals.saturation > 0.0f32 {
         return
     }
-    let cx: f32 = std.f32.floor(vw * 0.5f32)
-    let top: f32 = std.f32.floor(vh - 39.0f32)
-
-    if has_nourishment && cfg.enable_nourishment_hunger_overlay {
-        let right: f32 = cx + 91.0f32
-        let gold: u32 = 0xF3B3_00CCu32
-        let shine: u32 = 0xFFF0_99DDu32
-        let i: u32 = 0u32
-        while i < 10u32 {
-            let x: f32 = right - i.to_f32() * 8.0f32 - 9.0f32
-            let idx: u32 = i * 2u32 + 1u32
-            if idx <= vitals.food {
-                // Crisp gilded outline pip over each filled/half hunger shank.
-                g_fill(x + 1.0f32, top + 1.0f32, 7.0f32, 1.0f32, gold)
-                g_fill(x + 1.0f32, top + 7.0f32, 7.0f32, 1.0f32, gold)
-                g_fill(x + 2.0f32, top + 2.0f32, 2.0f32, 1.0f32, shine)
+    if vitals.game_mode != marrow.GAME_MODE_SURVIVAL && vitals.game_mode != marrow.GAME_MODE_ADVENTURE {
+        return
+    }
+    let left: i32 = ctx.x
+    let top: i32 = ctx.y
+    let row_h: i32 = if ctx.row_height > 0i32 { ctx.row_height } else { 10i32 }
+    let max_hp: f32 = if ctx.max_health > 0.0f32 { ctx.max_health } else { vitals.max_health }
+    let total_hearts: i32 = if max_hp > 0.0f32 { std.f32.ceil(max_hp * 0.5f32).to_i32() } else { 10i32 }
+    let clamped_hearts: i32 = if total_hearts > 40i32 { 40i32 } else { total_hearts }
+    let hp: i32 = if ctx.health > 0i32 { ctx.health } else { std.f32.ceil(vitals.health).to_i32() }
+    let low_hp: bool = hp + ctx.absorption <= 4i32
+    let seed: u64 = g_java_rand_seed(ctx.gui_ticks)
+    let abs_hearts: i32 = if ctx.absorption > 0i32 { (ctx.absorption + 1i32) / 2i32 } else { 0i32 }
+    // Advance RNG past absorption hearts (vanilla iterates from highest index down to 0).
+    let idx: i32 = clamped_hearts + abs_hearts - 1i32
+    while idx >= 0i32 {
+        let jitter: i32 = if low_hp { g_java_rand_next_int(mut seed, 2u32) } else { 0i32 }
+        if idx < clamped_hearts {
+            let row: i32 = idx / 10i32
+            let col: i32 = idx % 10i32
+            let x: i32 = left + col * 8i32
+            let y: i32 = top - row * row_h + jitter - (if idx == ctx.regen_heart_index { 2i32 } else { 0i32 })
+            let h2: i32 = idx * 2i32
+            if h2 + 1i32 < hp {
+                g_draw_comfort_heart(x.to_f32(), y.to_f32(), true)
+            } else if h2 < hp {
+                g_draw_comfort_heart(x.to_f32(), y.to_f32(), false)
             }
-            i += 1u32
         }
+        idx -= 1i32
+    }
+}
+
+/// Estimates pixel width for a tooltip string (uses `Ui.measure_text` with a safe ASCII floor).
+priv fn g_tt_width(s: str) -> u16 needs { marrow.Ui } {
+    let m: f32 = marrow.Ui.measure_text(s, 0u8, 1.0f32, 0u8)
+    let raw: [u8] = s
+    let fallback: f32 = raw.len().to_f32() * 6.0f32
+    let w: f32 = if std.f32.is_finite(m) && m > 4.0f32 { m } else { fallback }
+    let wi: i32 = std.f32.ceil(w).to_i32() + 2i32
+    if wi < 16i32 { 16u16 } else if wi > 320i32 { 320u16 } else { wi.to_u16() }
+}
+
+/// Emits Farmer's Delight tooltip lines and the embedded `CookingPotTooltip` component (`HOOK_ITEM_TOOLTIP`).
+pub fn render_item_tooltip(
+    ctx: marrow.TooltipContext,
+    cat: FdCatalog,
+    cfg: FdConfig,
+    pot_meal: Option<FdStack>,
+    mut cmds: marrow.TooltipCmdBuilder,
+) needs { marrow.Ui } {
+    if ctx.kind != marrow.TOOLTIP_KIND_LINES || (ctx.flags & marrow.TOOLTIP_FLAG_HIDE_TOOLTIP) != 0u32 {
+        return
+    }
+    let ih: u64 = ctx.item_hash
+    let gray: u32 = 0xAAAA_AAFFu32
+    let dark_gray: u32 = 0x7777_77FFu32
+    let blue: u32 = 0x5555_FFFFu32
+    let red: u32 = 0xFF55_55FFu32
+    let white: u32 = 0xFFFF_FFFFu32
+
+    // 1. Cooking Pot embedded TooltipComponent (meal icon + serving count, or "Empty").
+    if ih == fd_hash("cooking_pot") {
+        marrow.tooltip_cmd_clear(mut cmds)
+        match pot_meal {
+            .Some(meal) => {
+                if !FdStack.is_empty(meal) {
+                    let hdr: str = if meal.count == 1i32 {
+                        "Holds 1 serving of:".clone()
+                    } else {
+                        "Holds ${meal.count} servings of:"
+                    }
+                    let mname: str = FdCatalog.item_name(cat, meal.item_hash)
+                    let hw: u16 = g_tt_width(hdr)
+                    let nw: u16 = g_tt_width(mname) + 20u16
+                    let cw: u16 = if hw > nw { hw } else { nw }
+                    let _: bool = marrow.tooltip_cmd_text(mut cmds, 0i32, 0i32, 1.0f32, gray, marrow.TOOLTIP_TEXT_SHADOW, hdr)
+                    let _: bool = marrow.tooltip_cmd_item_labeled(mut cmds, 0i32, 10i32, meal.item_hash, meal.meta_id, 1u32, false, "")
+                    let _: bool = marrow.tooltip_cmd_text(mut cmds, 20i32, 14i32, 1.0f32, white, marrow.TOOLTIP_TEXT_SHADOW, mname)
+                    let _: u32 = marrow.Ui.tooltip_add_component(cw, 27u16, cmds.buf.view_of())
+                    return
+                }
+            }
+            .None => {}
+        }
+        let _: bool = marrow.Ui.tooltip_add_line("tooltip.farmersdelight.cooking_pot.empty", gray, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        return
     }
 
-    if has_comfort && cfg.enable_comfort_health_overlay && !(vitals.saturation > 0.0f32) {
-        let left: f32 = cx - 91.0f32
-        let frost: u32 = 0xB8E6_F2AAu32
-        let hp_i: u32 = if vitals.health > 0.0f32 { std.f32.ceil(vitals.health).to_u32() } else { 0u32 }
-        let i: u32 = 0u32
-        while i < 10u32 {
-            let x: f32 = left + i.to_f32() * 8.0f32
-            let idx: u32 = i * 2u32 + 1u32
-            if idx <= hp_i {
-                g_fill(x + 1.0f32, top + 1.0f32, 7.0f32, 1.0f32, frost)
-                g_fill(x + 2.0f32, top + 6.0f32, 5.0f32, 1.0f32, frost)
+    // 2. Placeable hints (Skillet, vanilla Pumpkin Pie, 3 FD pies, 6 feasts, debug item).
+    if ih == fd_hash("skillet") {
+        let _: bool = marrow.Ui.tooltip_add_line("tooltip.farmersdelight.placeable_sneaking", dark_gray, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        return
+    }
+    if ih == mc_hash("pumpkin_pie") {
+        let key: str = if cfg.enable_pumpkin_pie_sneak_to_place {
+            "tooltip.farmersdelight.placeable_sneaking"
+        } else {
+            "tooltip.farmersdelight.placeable"
+        }
+        let _: bool = marrow.Ui.tooltip_add_line(key, dark_gray, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        return
+    }
+    if fd_is_placeable_item(ih) {
+        let _: bool = marrow.Ui.tooltip_add_line("tooltip.farmersdelight.placeable", dark_gray, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        return
+    }
+    if ih == fd_hash("debug_pumpkin_pie") {
+        let _: bool = marrow.Ui.tooltip_add_line("tooltip.farmersdelight.debug_item", red, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        return
+    }
+
+    if !cfg.enable_food_effect_tooltip {
+        return
+    }
+
+    // 3. Pet foods (Dog Food & Horse Feed).
+    if ih == fd_hash("dog_food") {
+        let _: bool = marrow.Ui.tooltip_add_line("tooltip.farmersdelight.dog_food.when_feeding", gray, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        let _: bool = marrow.Ui.tooltip_add_line("Speed (05:00)", blue, 0u8)
+        let _: bool = marrow.Ui.tooltip_add_line("Strength (05:00)", blue, 0u8)
+        let _: bool = marrow.Ui.tooltip_add_line("Resistance (05:00)", blue, 0u8)
+        return
+    }
+    if ih == fd_hash("horse_feed") {
+        let _: bool = marrow.Ui.tooltip_add_line("tooltip.farmersdelight.horse_feed.when_feeding", gray, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        let _: bool = marrow.Ui.tooltip_add_line("Speed II (05:00)", blue, 0u8)
+        let _: bool = marrow.Ui.tooltip_add_line("Jump Boost (05:00)", blue, 0u8)
+        return
+    }
+
+    // 4. Special drinks (Milk Bottle, Hot Cocoa, Melon Juice).
+    if ih == fd_hash("milk_bottle") {
+        let _: bool = marrow.Ui.tooltip_add_line("tooltip.farmersdelight.milk_bottle", blue, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        return
+    }
+    if ih == fd_hash("hot_cocoa") {
+        let _: bool = marrow.Ui.tooltip_add_line("tooltip.farmersdelight.hot_cocoa", blue, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        return
+    }
+    if ih == fd_hash("melon_juice") {
+        let _: bool = marrow.Ui.tooltip_add_line("tooltip.farmersdelight.melon_juice", blue, marrow.TOOLTIP_STYLE_TRANSLATABLE)
+        return
+    }
+
+    // 5. Vanilla soups & stews (gated by enable_vanilla_soup_extra_effects).
+    if cfg.enable_vanilla_soup_extra_effects {
+        if ih == mc_hash("mushroom_stew") || ih == mc_hash("beetroot_soup") {
+            let _: bool = marrow.Ui.tooltip_add_line("Nourishment (03:00)", blue, 0u8)
+            return
+        }
+        if ih == mc_hash("rabbit_stew") {
+            let _: bool = marrow.Ui.tooltip_add_line("Nourishment (05:00)", blue, 0u8)
+            return
+        }
+    } else if cfg.enable_rabbit_stew_buff && ih == mc_hash("rabbit_stew") {
+        let _: bool = marrow.Ui.tooltip_add_line("Nourishment (05:00)", blue, 0u8)
+        return
+    }
+
+    // 6. Farmer's Delight food/drink effect lines (matching upstream ConsumableItem / DrinkableItem).
+    if cat.food_by_hash.lookup(ih) is .Some(spec) {
+        if fd_shows_food_effect_tooltip(ih, spec) {
+            let ename: str = fd_effect_display_name(spec.effect_hash)
+            if !ename.is_empty() {
+                let dur_s: str = fd_format_duration_mmss(spec.effect_dur)
+                let col: u32 = if fd_is_harmful_effect(spec.effect_hash) { red } else { blue }
+                let _: bool = marrow.Ui.tooltip_add_line("${ename} (${dur_s})", col, 0u8)
             }
-            i += 1u32
         }
     }
 }

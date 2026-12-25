@@ -881,17 +881,19 @@ pub fn encode_pot_meal_mcp1(meal: FdStack, container_hash: u64) -> Option<(u32, 
     wire.put_i32_le(mut raw, 8u64, meal.count)
     wire.put_u32_le(mut raw, 12u64, meal.meta_id)
     wire.put_u64_le(mut raw, 16u64, container_hash)
+    let bar: [u8; 5] = [0u8; 5]
+    bar[0u64] = pot_bar_width(meal.count)
+    // Upstream CookingPotItem.BAR_COLOR = Mth.color(0.4F, 0.4F, 1.0F) = 0x6666FF.
+    wire.put_u32_le(mut bar, 1u64, 0x0066_66FFu32)
     let patch: component.ComponentPatch = component.ComponentPatch.new()
     component.ComponentPatch.set_key(mut patch, "farmersdelight:meal", raw)
-    let .Some(inner) = component.encode_patch_checked(patch) else {
+    component.ComponentPatch.set_key(mut patch, "marrow:bar", bar)
+    let .Some(encoded) = component.encode_patch_checked(patch) else {
         return .None
     }
-    let .Some(wrapped) = component.wrap_host_custom_data_mcp1(inner.view_of()) else {
-        return .None
-    }
-    let h: u64 = prim.id_hash_full(wrapped.view_of())
+    let h: u64 = prim.id_hash_full(encoded.view_of())
     let mid: u32 = component.blood_meta_id_from_hash(h)
-    .Some((mid, move wrapped))
+    .Some((mid, move encoded))
 }
 
 /// All persistent Farmer's Delight world state (never includes transient UI/screen state).
@@ -2099,4 +2101,288 @@ pub fn is_player_within_reach(pdim: i32, ppos: marrow.Vec3d, alive: bool, target
     let dz: f64 = ppos.z - (target.z.to_f64() + 0.5)
     let d2: f64 = dx * dx + dy * dy + dz * dz
     std.f64.is_finite(d2) && d2 <= MAX_GUI_REACH_SQ
+}
+
+/// Active handheld Skillet cooking session (session-only; refunded on release/leave/shutdown).
+@derive(Copy, Eq)
+pub struct HeldSkilletState {
+    /// Player entity ID holding the skillet.
+    pub player_id: u32
+    /// Hand ordinal holding the skillet (`0` main, `1` offhand).
+    pub hand: u8
+    /// Whether the ingredient has completed an odd number of flips.
+    pub flipped: bool
+    /// Single-count raw ingredient currently cooking in the pan.
+    pub ingredient: FdStack
+    /// Elapsed cooking ticks.
+    pub cook_time: u32
+    /// Required cooking ticks (from `skillet_cooking_time`).
+    pub cook_total: u32
+    /// Server tick when the latest flip started (`0` when idle).
+    pub flip_start_tick: u64
+    /// Last server tick when `EV_FLAG_ITEM_USE_TICK` (or start) was observed.
+    pub last_use_tick: u64
+}
+
+/// Duration in ticks of the handheld Skillet flip arc (upstream `SkilletItem.FLIP_TIME`).
+pub const SKILLET_FLIP_TICKS: f32 = 12.0f32
+
+/// Computes upstream `SkilletBlock.getSkilletCookingTime` in ticks.
+@budget(max_heap_allocs: 0)
+pub fn skillet_cooking_time(original_ticks: u32, fire_aspect: u8) -> u32 {
+    let base: u32 = if original_ticks > 0u32 { original_ticks } else { 600u32 }
+    let secs: f32 = (base / 20u32).to_f32()
+    let factor: f32 = 0.2f32 - (fire_aspect.to_f32() * 0.05f32)
+    let clamped: f32 = if factor < 0.05f32 { 0.05f32 } else { factor }
+    let out: u32 = (secs * clamped * 20.0f32).to_u32()
+    if out < 10u32 { 10u32 } else { out }
+}
+
+/// Computes the `1..=13` blue serving-bar width for a filled portable Cooking Pot (`0` when empty).
+@budget(max_heap_allocs: 0)
+pub fn pot_bar_width(servings: i32) -> u8 {
+    if servings <= 0i32 {
+        return 0u8
+    }
+    let w: i32 = 1i32 + (12i32 * servings) / 64i32
+    if w > 13i32 { 13u8 } else { w.to_u8() }
+}
+
+/// Decodes a `farmersdelight:meal` `(meal, container_hash)` pair from a wrapped or raw `MCP1` patch.
+pub fn decode_pot_meal_mcp1(raw: [u8]) -> Option<(FdStack, u64)> {
+    if raw.len() == 0u64 {
+        return .None
+    }
+    if component.decode_patch(raw) is .Some(p0) {
+        if component.ComponentPatch.get_payload(p0, "farmersdelight:meal") is .Some(pl) {
+            return decode_pot_meal_bytes(pl)
+        }
+    }
+    if component.unwrap_host_custom_data_mcp1(raw) is .Some(inner) {
+        if component.decode_patch(inner.view_of()) is .Some(p1) {
+            if component.ComponentPatch.get_payload(p1, "farmersdelight:meal") is .Some(pl) {
+                return decode_pot_meal_bytes(pl)
+            }
+        }
+    }
+    .None
+}
+
+/// Decodes the 24-byte `farmersdelight:meal` payload `(item_hash, count, meta_id, container_hash)`.
+@budget(max_heap_allocs: 0)
+pub fn decode_pot_meal_bytes(pl: [u8]) -> Option<(FdStack, u64)> {
+    if pl.len() != 24u64 {
+        return .None
+    }
+    let ih: u64 = wire.get_u64_le(pl, 0u64)
+    let cnt: i32 = wire.get_i32_le(pl, 8u64)
+    let mid: u32 = wire.get_u32_le(pl, 12u64)
+    let ch: u64 = wire.get_u64_le(pl, 16u64)
+    if ih == 0u64 || cnt <= 0i32 || cnt > POT_MEAL_MAX_STACK {
+        return .None
+    }
+    .Some((FdStack.new(ih, cnt, mid), ch))
+}
+
+/// Computes upstream `PieBlock.getAnalogOutputSignal` (`4 - bites`, clamped to `0..=4`).
+@budget(max_heap_allocs: 0)
+pub fn pie_comparator_signal(bites: u8) -> u8 {
+    if bites >= 4u8 { 0u8 } else { 4u8 - bites }
+}
+
+/// Computes upstream `FeastBlock.getAnalogOutputSignal` (`servings`, clamped to `0..=15`).
+@budget(max_heap_allocs: 0)
+pub fn feast_comparator_signal(servings: u8) -> u8 {
+    if servings > 15u8 { 15u8 } else { servings }
+}
+
+/// Returns vanilla `Direction.toYRot()` in degrees for a 3D face index (`2=N:180, 3=S:0, 4=W:90, 5=E:270`).
+@budget(max_heap_allocs: 0)
+pub fn facing_to_yrot_deg(face: u8) -> f32 {
+    match face {
+        2u8 => 180.0f32,
+        3u8 => 0.0f32,
+        4u8 => 90.0f32,
+        5u8 => 270.0f32,
+        _ => 180.0f32,
+    }
+}
+
+/// Returns `(dx, dz)` world-space offset from block center `(x + 0.5, z + 0.5)` for Stove slot `0..6`,
+/// matching upstream `DefaultStoveRenderer` (`YP(-opp.toYRot()) * XP(90) * translate(ox, oy, 0)`).
+@budget(max_heap_allocs: 0)
+pub fn stove_slot_world_offset(facing: u8, slot: u64) -> (f64, f64) {
+    let ox: f64 = match slot % 3u64 {
+        0u64 => 0.3,
+        1u64 => 0.0,
+        _ => -0.3,
+    }
+    let oy: f64 = if slot < 3u64 { 0.2 } else { -0.2 }
+    // After XP(90), local (ox, oy, 0) becomes (ox, 0, oy).
+    // Then YP(ry) rotates (x, 0, z) -> (x*cos + z*sin, 0, -x*sin + z*cos).
+    let opp: u8 = facing_opposite(if facing >= 2u8 && facing <= 5u8 { facing } else { 2u8 })
+    match opp {
+        3u8 => (ox, oy),     // ry = 0
+        2u8 => (-ox, -oy),   // ry = -180
+        4u8 => (-oy, ox),    // ry = -90 (cos=0, sin=-1)
+        5u8 => (oy, -ox),    // ry = -270 = +90 (cos=0, sin=1)
+        _ => (ox, oy),
+    }
+}
+
+/// Returns upstream `SkilletRenderer` / `CuttingBoardRenderer` stacked model count (`1..=5`).
+@budget(max_heap_allocs: 0)
+pub fn stack_render_model_count(count: i32, max_stack: i32) -> u32 {
+    if count <= 1i32 {
+        return 1u32
+    }
+    let ms: i32 = if max_stack > 0i32 { max_stack } else { 64i32 }
+    let extra: i32 = (count * 4i32 + ms - 1i32) / ms
+    let total: i32 = 1i32 + extra
+    if total > 5i32 { 5u32 } else { total.to_u32() }
+}
+
+/// Parses an unsigned ASCII integer property `key=<n>` from a formatted blockstate name.
+@budget(max_heap_allocs: 0)
+pub fn parse_state_int_prop(state_name: str, key: str, fallback: u8) -> u8 {
+    let sb: [u8] = state_name
+    let kb: [u8] = key
+    if kb.len() == 0u64 || sb.len() <= kb.len() + 1u64 {
+        return fallback
+    }
+    let i: u64 = 0u64
+    while i + kb.len() + 1u64 <= sb.len() {
+        let prev_ok: bool = i > 0u64 && (sb[i - 1u64] == '[' || sb[i - 1u64] == ',')
+        if prev_ok && sb[i + kb.len()] == '=' {
+            let eq: bool = true
+            let k: u64 = 0u64
+            while k < kb.len() {
+                if sb[i + k] != kb[k] {
+                    eq = false
+                    break
+                }
+                k += 1u64
+            }
+            if eq {
+                let p: u64 = i + kb.len() + 1u64
+                let val: u32 = 0u32
+                let any: bool = false
+                while p < sb.len() && sb[p] >= '0' && sb[p] <= '9' {
+                    val = val * 10u32 + (sb[p] - '0').to_u32()
+                    if val > 255u32 { return fallback }
+                    any = true
+                    p += 1u64
+                }
+                return if any { val.to_u8() } else { fallback }
+            }
+        }
+        i += 1u64
+    }
+    fallback
+}
+
+/// Evaluates upstream `DoughRecipe` (`1 wheat + 1 water_bucket -> 1 wheat_dough`, returning full `water_bucket`).
+pub fn eval_dough_craft(slots: [marrow.StackHandle]) -> Option<marrow.CraftOutput> {
+    let wheat_h: u64 = mc_hash("wheat")
+    let water_h: u64 = mc_hash("water_bucket")
+    let has_wheat: bool = false
+    let water_idx: i32 = -1i32
+    let water_meta: u32 = 0u32
+    let i: u64 = 0u64
+    while i < slots.len() {
+        let s: FdStack = stack_from_handle(slots[i])
+        if !FdStack.is_empty(s) {
+            if s.item_hash == wheat_h {
+                if has_wheat { return .None }
+                has_wheat = true
+            } else if s.item_hash == water_h {
+                if water_idx >= 0i32 { return .None }
+                water_idx = i.to_i32()
+                water_meta = s.meta_id
+            } else {
+                return .None
+            }
+        }
+        i += 1u64
+    }
+    if !has_wheat || water_idx < 0i32 {
+        return .None
+    }
+    let rems: Vec<marrow.StackHandle> = Vec.with_capacity<marrow.StackHandle>(slots.len())
+    i = 0u64
+    while i < slots.len() {
+        if i.to_i32() == water_idx {
+            rems.push(stack_to_handle(FdStack.new(water_h, 1i32, water_meta)))
+        } else {
+            rems.push(marrow.stack_handle_empty())
+        }
+        i += 1u64
+    }
+    .Some(marrow.CraftOutput {
+        result: stack_to_handle(FdStack.new(fd_hash("wheat_dough"), 1i32, 0u32))
+        remainders: move rems
+    })
+}
+
+/// Evaluates a config-gated 3x3 vanilla crop crate recipe (`9 x crop -> 1 x crate`).
+pub fn eval_crate_recipe(width: u8, height: u8, slots: [marrow.StackHandle], crop_hash: u64, crate_hash: u64, enabled: bool) -> Option<marrow.CraftOutput> {
+    if !enabled || width != 3u8 || height != 3u8 || slots.len() != 9u64 {
+        return .None
+    }
+    let i: u64 = 0u64
+    while i < 9u64 {
+        let s: FdStack = stack_from_handle(slots[i])
+        if s.item_hash != crop_hash || s.count <= 0i32 {
+            return .None
+        }
+        i += 1u64
+    }
+    .Some(marrow.CraftOutput {
+        result: stack_to_handle(FdStack.new(crate_hash, 1i32, 0u32))
+        remainders: Vec.new<marrow.StackHandle>()
+    })
+}
+
+/// Evaluates upstream `FoodServingRecipe` given a resolved `(pot_slot, meal, container_hash)` and `new_pot_meta_id`.
+pub fn eval_food_serving_match(
+    slots: [marrow.StackHandle],
+    pot_idx: u64,
+    meal: FdStack,
+    container_hash: u64,
+    new_pot_meta_id: u32,
+) -> Option<marrow.CraftOutput> {
+    if FdStack.is_empty(meal) || container_hash == 0u64 || pot_idx >= slots.len() {
+        return .None
+    }
+    let cont_found: bool = false
+    let i: u64 = 0u64
+    while i < slots.len() {
+        if i != pot_idx {
+            let s: FdStack = stack_from_handle(slots[i])
+            if !FdStack.is_empty(s) {
+                if cont_found || s.item_hash != container_hash {
+                    return .None
+                }
+                cont_found = true
+            }
+        }
+        i += 1u64
+    }
+    if !cont_found {
+        return .None
+    }
+    let rems: Vec<marrow.StackHandle> = Vec.with_capacity<marrow.StackHandle>(slots.len())
+    i = 0u64
+    while i < slots.len() {
+        if i == pot_idx {
+            rems.push(stack_to_handle(FdStack.new(fd_hash("cooking_pot"), 1i32, new_pot_meta_id)))
+        } else {
+            rems.push(marrow.stack_handle_empty())
+        }
+        i += 1u64
+    }
+    .Some(marrow.CraftOutput {
+        result: stack_to_handle(FdStack.new(meal.item_hash, 1i32, meal.meta_id))
+        remainders: move rems
+    })
 }
