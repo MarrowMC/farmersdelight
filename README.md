@@ -8,7 +8,7 @@ An **unofficial, clean-room Marrow port** of [Farmer's Delight](https://github.c
 
 ## Status
 
-**`v0.0.2` (pre-release).** Targets standalone vanilla Minecraft `26.4.1` on Marrow `v0.3.9+` (`40b25370+`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.8"`). See `PARITY.md` for the full feature manifest and live verification receipts.
+**`v0.0.3` (pre-release).** Targets standalone vanilla Minecraft `26.4.1` on Marrow `v0.3.9+` (`40b25370+`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.8"`). See `PARITY.md` for the full feature manifest and live verification receipts.
 
 ## Features
 

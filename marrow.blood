@@ -3,15 +3,45 @@
 Mod {
     id: "farmersdelight"
     name: "Farmer's Delight (Unofficial Marrow Port)"
-    version: "0.0.2"
+    version: "0.0.3"
     side: .Both
     sdk: "^0.3.8"
     mc: ["26.4.1"]
     include_c_tags: true
     license: "MIT"
-    authors: ["MarrowMC", "vectorwing (upstream)"]
+    description: "Cozy cooking, farming, rich soil, feasts, knives, canvas signs, and kitchen blocks. Unofficial Marrow port of vectorwing/FarmersDelight (v1.3.4)."
+    icon: "assets/farmersdelight/icon.png"
     repo: "https://github.com/MarrowMC/farmersdelight"
-    description: "Cozy cooking, farming, rich soil, feasts, knives, canvas signs, and kitchen blocks."
+    homepage: "https://github.com/MarrowMC/farmersdelight"
+    issues: "https://github.com/MarrowMC/farmersdelight/issues"
+    authors: ["MarrowMC", "vectorwing (upstream)"]
+    contributors: [
+        Credit { name: "MarrowMC (unofficial port)", role: "Author", homepage: "https://github.com/MarrowMC/farmersdelight" },
+        Credit { name: "vectorwing / Lucas Barcellos (upstream)", role: "Author", homepage: "https://github.com/vectorwing/FarmersDelight" },
+        Credit { name: "Chloe Dawn (upstream)", role: "Contributor" },
+        Credit { name: "Grimmauld (upstream)", role: "Contributor" },
+        Credit { name: "CDAGaming (upstream)", role: "Contributor" },
+        Credit { name: "TelepathicGrunt (upstream)", role: "Contributor" },
+        Credit { name: "XFactHD (upstream)", role: "Contributor" },
+        Credit { name: "GizmoThemoonPig (upstream)", role: "Contributor" },
+        Credit { name: "ConductiveFoam (upstream)", role: "Contributor" },
+        Credit { name: "simibubi (upstream)", role: "Contributor" },
+        Credit { name: "MerchantPug (upstream)", role: "Contributor" },
+        Credit { name: "Jozufozu (upstream)", role: "Contributor" },
+        Credit { name: "bagel (upstream)", role: "Contributor" },
+        Credit { name: "Silk (upstream)", role: "Contributor" },
+        Credit { name: "SkySom (upstream)", role: "Contributor" },
+        Credit { name: "Eutro (upstream)", role: "Contributor" },
+        Credit { name: "RaymondBlaze (upstream)", role: "Contributor" },
+        Credit { name: "Upstream community translators (see THIRD_PARTY_NOTICES.md)", role: "Contributor", homepage: "https://github.com/vectorwing/FarmersDelight" }
+    ]
+    links: [
+        Link { key: "Upstream", url: "https://github.com/vectorwing/FarmersDelight" },
+        Link { key: "modmenu.modrinth", url: "https://modrinth.com/mod/farmers-delight" },
+        Link { key: "modmenu.curseforge", url: "https://www.curseforge.com/minecraft/mc-mods/farmers-delight" }
+    ]
+    namespaces: ["farmersdelight"]
+    has_config_screen: false
     caps: [.Render, .Machine, .WorldRead, .WorldWrite, .Hud, .Input, .Assets, .Net, .Gen, .Save]
     hooks: [
         .Init,
