@@ -1047,3 +1047,399 @@ test "simhost_entity_interact_dog_food_and_world_render" {
     }
     marrow.sim_close(move sim)
 }
+
+priv fn t_sim_count_plain(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    hash: u64,
+) -> i64 {
+    std.sync.Shared.with_mutex<marrow.SimState, i64>(sim, |mut st: marrow.SimState| {
+        let total: i64 = 0i64
+        if st.players.len() > 0u64 {
+            let i: u64 = 0u64
+            while i < st.players[0u64].inv.len() {
+                let sh: marrow.StackHandle = st.players[0u64].inv[i]
+                if sh.key.bits == hash && sh.amount > 0i64 && (sh.aux_val & 0xFFFF_FFFFu64) == 0u64 {
+                    total += sh.amount
+                }
+                i += 1u64
+            }
+        }
+        let d: u64 = 0u64
+        while d < st.dropped_items.len() {
+            let rs: resource.ResourceStack = st.dropped_items[d].stack
+            if rs.key.bits == hash && rs.amount > 0i64 {
+                total += rs.amount
+            }
+            d += 1u64
+        }
+        total
+    })
+}
+
+priv fn t_sim_count_with_mod(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    hash: u64,
+) -> i64 needs { marrow.Core } {
+    let total: i64 = t_sim_count_plain(sim, hash)
+    let .Some(lease) = hk_claim() else { return total }
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    if sl[0u64].carried.item_hash == hash && sl[0u64].carried.meta_id == 0u32 {
+        total += sl[0u64].carried.count.to_i64()
+    }
+    let ci: u64 = 0u64
+    while ci < sl[0u64].world.containers.len() {
+        let k: u64 = 0u64
+        while k < C27_SLOTS {
+            let s: FdStack = sl[0u64].world.containers[ci].slots[k]
+            if s.item_hash == hash && s.meta_id == 0u32 {
+                total += s.count.to_i64()
+            }
+            k += 1u64
+        }
+        ci += 1u64
+    }
+    let pi: u64 = 0u64
+    while pi < sl[0u64].world.pots.len() {
+        let k: u64 = 0u64
+        while k < POT_TOTAL_SLOTS {
+            let s: FdStack = sl[0u64].world.pots[pi].slots[k]
+            if s.item_hash == hash && s.meta_id == 0u32 {
+                total += s.count.to_i64()
+            }
+            k += 1u64
+        }
+        pi += 1u64
+    }
+    let di: u64 = 0u64
+    while di < sl[0u64].pending_drops.len() {
+        let (_, s) = sl[0u64].pending_drops[di]
+        if s.item_hash == hash && s.meta_id == 0u32 {
+            total += s.count.to_i64()
+        }
+        di += 1u64
+    }
+    hk_release(move lease)
+    total
+}
+
+priv fn t_send_c2s_local(pkt: FdC2s) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let .Some(lease) = hk_claim() else { return }
+    let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+    sl[0u64].c2s_this_tick = 0u32
+    hk_handle_c2s(mut sl[0u64], 1u32, pkt)
+    hk_release(move lease)
+}
+
+test "opaque_meta_id_invalid_slot_conservation" {
+    let cat: FdCatalog = FdCatalog.new()
+    let rb: FdRecipeBook = FdRecipeBook.new()
+    let h_paper: u64 = mc_hash("paper")
+    let h_dirt: u64 = mc_hash("dirt")
+    let h_beef: u64 = mc_hash("beef")
+
+    // `FdStack.new` refuses FD_META_INVALID, while `stack_from_handle` preserves it as occupied opaque.
+    assert FdStack.is_empty(FdStack.new(h_paper, 1i32, FD_META_INVALID))
+    let raw_opaque: marrow.StackHandle = marrow.StackHandle {
+        key: resource.key_from_bits(h_paper)
+        amount: 1i64
+        aux_val: FD_META_INVALID.to_u64()
+    }
+    let op: FdStack = stack_from_handle(raw_opaque)
+    assert !FdStack.is_empty(op)
+    assert FdStack.is_opaque(op)
+    assert !FdStack.same_item_meta(op, op)
+    assert !FdStack.same_item_meta(op, FdStack.new(h_paper, 1i32, 0u32))
+    assert marrow.stack_handle_is_empty(stack_to_handle(op))
+    assert stack_to_drop_resource(op).amount == 0i64
+
+    // `insert_into_slots` and `count_fit_in_slots` skip opaque slots and reject opaque inputs.
+    let slots: [FdStack; 2] = [op, FdStack.empty()]
+    assert count_fit_in_slots(slots, cat, op) == 0i32
+    assert insert_into_slots(mut slots, cat, op) == 1i32
+    assert count_fit_in_slots(slots, cat, FdStack.new(h_paper, 64i32, 0u32)) == 64i32
+    assert insert_into_slots(mut slots, cat, FdStack.new(h_dirt, 64i32, 0u32)) == 0i32
+    assert slots[0u64] == op
+    assert slots[1u64] == FdStack.new(h_dirt, 64i32, 0u32)
+
+    // `apply_slot_click` never moves, merges, overwrites, drops, clones, or hotbar-swaps opaque slots.
+    let c27: [FdStack; 27] = [FdStack.empty(); 27]
+    let pinv: [FdStack; 36] = [FdStack.empty(); 36]
+    pinv[0u64] = op
+    pinv[11u64] = op
+    pinv[12u64] = FdStack.new(h_dirt, 16i32, 0u32)
+    let carried: FdStack = FdStack.empty()
+    let acts: [u8; 7] = [ACT_PICKUP_ALL, ACT_PICKUP_HALF, ACT_QUICK_MOVE, ACT_DROP, ACT_CLONE, ACT_PICKUP_MATCHING, ACT_HOTBAR_SWAP]
+    let ai_i: u64 = 0u64
+    while ai_i < acts.len() {
+        let r: ClickOutcome = apply_slot_click(mut c27, mut pinv, mut carried, cat, false, 0u64, 27u64 + 11u64, acts[ai_i], 1u8, true)
+        assert !r.changed
+        ai_i += 1u64
+    }
+    // Hotbar swap targeting an opaque hotbar slot 0 must also be rejected.
+    let r_hb: ClickOutcome = apply_slot_click(mut c27, mut pinv, mut carried, cat, false, 0u64, 27u64 + 12u64, ACT_HOTBAR_SWAP, 0u8, false)
+    assert !r_hb.changed
+    // Placing carried onto opaque slot 11 must be rejected.
+    carried = FdStack.new(h_paper, 4i32, 0u32)
+    let r_pl: ClickOutcome = apply_slot_click(mut c27, mut pinv, mut carried, cat, false, 0u64, 27u64 + 11u64, ACT_PLACE_ALL, 0u8, false)
+    assert !r_pl.changed && carried.count == 4i32
+    // Double-click gather must not pull from opaque paper slots.
+    let r_pm: ClickOutcome = apply_slot_click(mut c27, mut pinv, mut carried, cat, false, 0u64, 0u64, ACT_PICKUP_MATCHING, 0u8, false)
+    assert !r_pm.changed && carried.count == 4i32
+    assert pinv[0u64] == op && pinv[11u64] == op && pinv[12u64].count == 16i32
+
+    // Workstations and custom crafting reject opaque stacks.
+    let op_beef: FdStack = stack_from_handle(marrow.StackHandle {
+        key: resource.key_from_bits(h_beef)
+        amount: 2i64
+        aux_val: FD_META_INVALID.to_u64()
+    })
+    let stv: StoveState = StoveState.new(pos_key(0i32, 0i32, 64i32, 0i32), 2u8, true)
+    assert !stove_add_item(mut stv, rb, op_beef)
+    let sk: SkilletState = SkilletState.new(pos_key(0i32, 0i32, 64i32, 0i32), 2u8, 0u32, 0u8)
+    assert skillet_add_stack(mut sk, rb, cat, op_beef) == 0i32
+
+    let dough_slots: [marrow.StackHandle; 3] = [
+        stack_to_handle(FdStack.new(mc_hash("wheat"), 1i32, 0u32)),
+        stack_to_handle(FdStack.new(mc_hash("water_bucket"), 1i32, 0u32)),
+        raw_opaque,
+    ]
+    assert eval_dough_craft(dough_slots) is .None
+    let crate_slots: [marrow.StackHandle; 9] = [stack_to_handle(FdStack.new(mc_hash("carrot"), 1i32, 0u32)); 9]
+    crate_slots[4u64] = marrow.StackHandle { key: resource.key_from_bits(mc_hash("carrot")), amount: 1i64, aux_val: FD_META_INVALID.to_u64() }
+    assert eval_crate_recipe(3u8, 3u8, crate_slots, mc_hash("carrot"), fd_hash("carrot_crate"), true) is .None
+    let serve_slots: [marrow.StackHandle; 2] = [
+        stack_to_handle(FdStack.new(fd_hash("cooking_pot"), 1i32, 9u32)),
+        marrow.StackHandle { key: resource.key_from_bits(mc_hash("bowl")), amount: 1i64, aux_val: FD_META_INVALID.to_u64() },
+    ]
+    assert eval_food_serving_match(serve_slots, 0u64, FdStack.new(fd_hash("beef_stew"), 1i32, 0u32), mc_hash("bowl"), 0u32) is .None
+
+    // Cooking Pot recipe fill ignores opaque ingredients and never returns old inputs into an opaque slot.
+    let bs_idx: u32 = 999u32
+    let ri: u64 = 0u64
+    while ri < rb.cooking.len() {
+        if rb.cooking[ri].id == "beef_stew" {
+            bs_idx = ri.to_u32()
+            break
+        }
+        ri += 1u64
+    }
+    assert bs_idx < FD_COOKING_RECIPE_COUNT
+    let pot: CookingPotState = CookingPotState.new(pos_key(0i32, 0i32, 64i32, 0i32), 2u8)
+    let rpinv: [FdStack; 36] = [FdStack.empty(); 36]
+    rpinv[0u64] = op_beef
+    rpinv[1u64] = FdStack.new(mc_hash("carrot"), 1i32, 0u32)
+    rpinv[2u64] = FdStack.new(mc_hash("potato"), 1i32, 0u32)
+    assert !can_fill_cooking_recipe(rb, bs_idx, pot, rpinv)
+    assert !fill_cooking_pot_recipe(mut pot, mut rpinv, rb, cat, bs_idx)
+    assert rpinv[0u64] == op_beef
+    // Add a real beef in slot 3 and an apple in pot slot 0: apple must skip opaque slot 0.
+    rpinv[3u64] = FdStack.new(h_beef, 1i32, 0u32)
+    pot.slots[0u64] = FdStack.new(mc_hash("apple"), 2i32, 0u32)
+    assert fill_cooking_pot_recipe(mut pot, mut rpinv, rb, cat, bs_idx)
+    assert rpinv[0u64] == op_beef
+    assert rpinv[4u64] == FdStack.new(mc_hash("apple"), 2i32, 0u32)
+}
+
+test "pending_drops_save_roundtrip_and_corrupt_rejection" {
+    let empty: [(PosKey, FdStack); 0] = []
+    let eb: Vec<u8> = encode_pending_drops(empty)
+    let .Some(ed) = decode_pending_drops(eb.view_of()) else { assert false; return }
+    assert ed.is_empty()
+
+    let items: [(PosKey, FdStack); 2] = [
+        (pos_key(0i32, 1i32, 64i32, -2i32), FdStack.new(mc_hash("dirt"), 64i32, 0u32)),
+        (pos_key(-1i32, 10i32, 32i32, 5i32), FdStack.new(mc_hash("iron_ingot"), 7i32, 3u32)),
+    ]
+    let blob: Vec<u8> = encode_pending_drops(items)
+    let .Some(got) = decode_pending_drops(blob.view_of()) else { assert false; return }
+    assert got.len() == 2u64
+    assert got[0u64] == items[0u64]
+    assert got[1u64] == items[1u64]
+
+    // Truncated, flipped-byte, and trailing-byte blobs must all fail closed.
+    assert decode_pending_drops(blob.view_of()[0u64..(blob.len() - 1u64)]) is .None
+    let flipped: Vec<u8> = blob.slice(0u64, blob.len())
+    flipped[SAVE_HEADER_BYTES] = flipped[SAVE_HEADER_BYTES] ^ 1u8
+    assert decode_pending_drops(flipped.view_of()) is .None
+    let bad_magic: Vec<u8> = blob.slice(0u64, blob.len())
+    bad_magic[0u64] = bad_magic[0u64] ^ 0xFFu8
+    assert decode_pending_drops(bad_magic.view_of()) is .None
+    let trailing: Vec<u8> = blob.slice(0u64, blob.len())
+    trailing.push(0u8)
+    assert decode_pending_drops(trailing.view_of()) is .None
+}
+
+test "simhost_basket_opaque_slot_and_fault_conservation" {
+    let sim = marrow.sim_new()
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 1.0 })
+    let h_dirt: u64 = mc_hash("dirt")
+    let h_cob: u64 = mc_hash("cobblestone")
+    let h_pearl: u64 = mc_hash("ender_pearl")
+    let h_paper: u64 = mc_hash("paper")
+    let op_paper: marrow.StackHandle = marrow.StackHandle {
+        key: resource.key_from_bits(h_paper)
+        amount: 1i64
+        aux_val: FD_META_INVALID.to_u64()
+    }
+    let bpos: PosKey = pos_key(0i32, 0i32, 64i32, 2i32)
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        on_server_tick()
+
+        // Fill slots 0..=10 and 12..=13 with cobblestone, slot 11 with opaque META_ID_INVALID paper,
+        // and slots 14..=35 (22 stacks = 1408) with dirt (matches registry#100 wooden_basket repro).
+        let s: u16 = 0u16
+        while s < 14u16 {
+            if s != 11u16 {
+                assert marrow.WorldWrite.set_player_slot(1u32, s, stack_to_handle(FdStack.new(h_cob, 1i32, 0u32)))
+            }
+            s += 1u16
+        }
+        s = 14u16
+        while s < 36u16 {
+            assert marrow.WorldWrite.set_player_slot(1u32, s, stack_to_handle(FdStack.new(h_dirt, 64i32, 0u32)))
+            s += 1u16
+        }
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.players[0u64].inv[11u64] = op_paper
+        })
+        assert t_sim_count_plain(sim, h_dirt) == 1408i64
+
+        // Place and open a wooden_basket.
+        let .Some(lease) = hk_claim() else { assert false; return }
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        sl[0u64].world.containers.push(Container27State.new(bpos, C27_BASKET, 1u8, fd_hash("wooden_basket")))
+        hk_open_screen_server(mut sl[0u64], 1u32, SCREEN_BASKET, bpos)
+        hk_release(move lease)
+
+        // 1. Pick up slot 26 (64 dirt) and close: must refund to slot 26, skipping opaque slot 11.
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: (27u16 + 26u16), action: ACT_PICKUP_ALL, arg: 0u8 })
+        t_send_c2s_local(.CloseScreen { screen_id: SCREEN_BASKET })
+        assert marrow.WorldRead.player_slot_get(1u32, 11u16) == op_paper
+        assert stack_from_handle(marrow.WorldRead.player_slot_get(1u32, 26u16)) == FdStack.new(h_dirt, 64i32, 0u32)
+        assert t_sim_count_with_mod(sim, h_dirt) == 1408i64
+
+        // 2. Reopen, shift-click slot 26 into basket, shift-click basket slot 0 back out.
+        let .Some(l2) = hk_claim() else { assert false; return }
+        let sl2: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut l2.value.inner)
+        hk_open_screen_server(mut sl2[0u64], 1u32, SCREEN_BASKET, bpos)
+        hk_release(move l2)
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: (27u16 + 26u16), action: ACT_QUICK_MOVE, arg: 0u8 })
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: 0u16, action: ACT_QUICK_MOVE, arg: 0u8 })
+        assert marrow.WorldRead.player_slot_get(1u32, 11u16) == op_paper
+        assert t_sim_count_plain(sim, h_dirt) == 1408i64
+
+        // 3. Direct clicks on opaque slot 11 are no-ops.
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: (27u16 + 11u16), action: ACT_PICKUP_ALL, arg: 0u8 })
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: (27u16 + 11u16), action: ACT_DROP, arg: 1u8 })
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: (27u16 + 11u16), action: ACT_HOTBAR_SWAP, arg: 0u8 })
+        assert marrow.WorldRead.player_slot_get(1u32, 11u16) == op_paper
+        assert t_sim_count_with_mod(sim, h_dirt) == 1408i64
+
+        // 4. Single-slot set_player_slot fault on pickup aborts cleanly (no dupe).
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig.fail_next(marrow.SIM_FAULT_SET_PLAYER_SLOT, 1u16))
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: (27u16 + 26u16), action: ACT_PICKUP_ALL, arg: 0u8 })
+        marrow.sim_clear_faults(sim)
+        assert t_sim_count_with_mod(sim, h_dirt) == 1408i64
+        assert t_sim_count_plain(sim, h_dirt) == 1408i64
+
+        // 5. Multi-slot quick-move from basket -> 2 pinv slots with 2nd write failing keeps remainder in basket.
+        assert marrow.WorldWrite.set_player_slot(1u32, 26u16, stack_to_handle(FdStack.new(h_dirt, 40i32, 0u32)))
+        assert marrow.WorldWrite.set_player_slot(1u32, 27u16, marrow.stack_handle_empty())
+        let .Some(l3) = hk_claim() else { assert false; return }
+        let sl3: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut l3.value.inner)
+        sl3[0u64].world.containers[0u64].slots[0u64] = FdStack.new(h_dirt, 64i32, 0u32)
+        sl3[0u64].pinv_guard[26u64] = hk_empty_guard()
+        sl3[0u64].pinv_guard[27u64] = hk_empty_guard()
+        hk_release(move l3)
+        let expect_dirt: i64 = t_sim_count_with_mod(sim, h_dirt)
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_PLAYER_SLOT, skip: 1u16, count: marrow.SIM_FAULT_COUNT_ALL })
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: 0u16, action: ACT_QUICK_MOVE, arg: 0u8 })
+        marrow.sim_clear_faults(sim)
+        assert t_sim_count_with_mod(sim, h_dirt) == expect_dirt
+        assert stack_from_handle(marrow.WorldRead.player_slot_get(1u32, 26u16)).count == 64i32
+        assert FdStack.is_empty(stack_from_handle(marrow.WorldRead.player_slot_get(1u32, 27u16)))
+
+        // 6. Multi-slot PickupAllMatching with 2nd pinv write failing keeps 2nd slot untouched and conserves total.
+        assert marrow.WorldWrite.set_player_slot(1u32, 26u16, stack_to_handle(FdStack.new(h_pearl, 5i32, 0u32)))
+        assert marrow.WorldWrite.set_player_slot(1u32, 27u16, stack_to_handle(FdStack.new(h_pearl, 6i32, 0u32)))
+        let .Some(l4) = hk_claim() else { assert false; return }
+        let sl4: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut l4.value.inner)
+        sl4[0u64].carried = FdStack.new(h_pearl, 3i32, 0u32)
+        sl4[0u64].pinv_guard[26u64] = hk_empty_guard()
+        sl4[0u64].pinv_guard[27u64] = hk_empty_guard()
+        hk_release(move l4)
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_PLAYER_SLOT, skip: 1u16, count: marrow.SIM_FAULT_COUNT_ALL })
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: 1u16, action: ACT_PICKUP_MATCHING, arg: 0u8 })
+        marrow.sim_clear_faults(sim)
+        assert t_sim_count_with_mod(sim, h_pearl) == 14i64
+
+        // 7. Close screen with carried pearls while BOTH set_player_slot and drop_item fail:
+        //    must queue into pending_drops, survive save_blob fault + retry + reload, flush once, and not re-drop.
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig {
+            mask: marrow.SIM_FAULT_SET_PLAYER_SLOT | marrow.SIM_FAULT_DROP_ITEM
+            skip: 0u16
+            count: marrow.SIM_FAULT_COUNT_ALL
+        })
+        t_send_c2s_local(.CloseScreen { screen_id: SCREEN_BASKET })
+        marrow.sim_clear_faults(sim)
+        assert t_sim_count_with_mod(sim, h_pearl) == 14i64
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SAVE_BLOB, skip: 0u16, count: marrow.SIM_FAULT_COUNT_ALL })
+        on_world_save()
+        marrow.sim_clear_faults(sim)
+        on_world_save()
+        on_world_load()
+        on_server_tick()
+        assert t_sim_count_plain(sim, h_pearl) == 14i64
+        // Second save + reload must not duplicate the already-flushed drop.
+        on_world_save()
+        on_world_load()
+        on_server_tick()
+        assert t_sim_count_plain(sim, h_pearl) == 14i64
+
+        // 8. Hotbar swap between two non-empty player slots conserves both items at every fault point (skip 0, 1, 2).
+        let skip: u16 = 0u16
+        while skip < 3u16 {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.dropped_items.clear()
+                let k: u64 = 0u64
+                while k < 36u64 {
+                    st.players[0u64].inv[k] = marrow.stack_handle_empty()
+                    k += 1u64
+                }
+            })
+            assert marrow.WorldWrite.set_player_slot(1u32, 0u16, stack_to_handle(FdStack.new(h_cob, 11i32, 0u32)))
+            assert marrow.WorldWrite.set_player_slot(1u32, 15u16, stack_to_handle(FdStack.new(h_pearl, 9i32, 0u32)))
+            let .Some(ls) = hk_claim() else { assert false; return }
+            let sls: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut ls.value.inner)
+            hk_open_screen_server(mut sls[0u64], 1u32, SCREEN_BASKET, bpos)
+            hk_release(move ls)
+            marrow.sim_set_faults(sim, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_PLAYER_SLOT, skip, count: marrow.SIM_FAULT_COUNT_ALL })
+            t_send_c2s_local(.SlotClick { screen_id: SCREEN_BASKET, pos: bpos, slot_idx: (27u16 + 15u16), action: ACT_HOTBAR_SWAP, arg: 0u8 })
+            marrow.sim_clear_faults(sim)
+            on_server_tick()
+            assert t_sim_count_plain(sim, h_cob) == 11i64
+            assert t_sim_count_plain(sim, h_pearl) == 9i64
+            t_send_c2s_local(.CloseScreen { screen_id: SCREEN_BASKET })
+            skip += 1u16
+        }
+
+        // 9. Loading a fresh world (no save blobs) must never leak pending_drops from an earlier world.
+        let .Some(lf) = hk_claim() else { assert false; return }
+        let slf: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lf.value.inner)
+        hk_queue_pending_drop(mut slf[0u64], bpos, FdStack.new(h_dirt, 17i32, 0u32))
+        hk_release(move lf)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.save_blobs.clear()
+            st.dropped_items.clear()
+        })
+        on_world_load()
+        on_server_tick()
+        assert t_sim_count_plain(sim, h_dirt) == 0i64
+
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}

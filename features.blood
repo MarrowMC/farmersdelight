@@ -1052,6 +1052,7 @@ pub fn on_craft_eval() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite,
         let pot_meta: u32 = 0u32
         while i < slots.len() {
             let fs: FdStack = stack_from_handle(slots[i])
+            if FdStack.is_opaque(fs) { return }
             if fs.item_hash == pot_h && fs.count > 0i32 {
                 if pot_idx >= 0i32 { return }
                 pot_idx = i.to_i32()
@@ -1104,7 +1105,7 @@ priv fn ft_slot_view(cat: FdCatalog, s: FdStack) -> marrow.PortSlotView {
 }
 
 priv fn ft_insert_range(mut slots: [FdStack], lo: u64, hi: u64, slot_hint: u32, cat: FdCatalog, stack: FdStack, simulate: bool) -> i64 {
-    if FdStack.is_empty(stack) || lo >= hi || hi > slots.len() {
+    if FdStack.is_empty(stack) || FdStack.is_opaque(stack) || lo >= hi || hi > slots.len() {
         return 0i64
     }
     let max_s: i32 = FdCatalog.max_stack(cat, stack.item_hash)
@@ -1153,7 +1154,7 @@ priv fn ft_insert_range(mut slots: [FdStack], lo: u64, hi: u64, slot_hint: u32, 
 }
 
 priv fn ft_extract_range(mut slots: [FdStack], lo: u64, hi: u64, slot_hint: u32, req_hash: u64, req_meta: u32, amount: i64, simulate: bool) -> i64 {
-    if amount <= 0i64 || lo >= hi || hi > slots.len() {
+    if amount <= 0i64 || lo >= hi || hi > slots.len() || (req_hash != 0u64 && req_meta == FD_META_INVALID) {
         return 0i64
     }
     let want: i32 = if amount > 4096i64 { 4096i32 } else { amount.to_i32() }
@@ -1162,7 +1163,7 @@ priv fn ft_extract_range(mut slots: [FdStack], lo: u64, hi: u64, slot_hint: u32,
         let idx: u64 = lo + slot_hint.to_u64()
         if idx >= hi { return 0i64 }
         let cur: FdStack = slots[idx]
-        if FdStack.is_empty(cur) { return 0i64 }
+        if FdStack.is_empty(cur) || FdStack.is_opaque(cur) { return 0i64 }
         if req_hash != 0u64 && (cur.item_hash != req_hash || cur.meta_id != req_meta) { return 0i64 }
         let take: i32 = if left > cur.count { cur.count } else { left }
         if !simulate {
@@ -1173,7 +1174,7 @@ priv fn ft_extract_range(mut slots: [FdStack], lo: u64, hi: u64, slot_hint: u32,
     let i: u64 = lo
     while i < hi && left > 0i32 {
         let cur: FdStack = slots[i]
-        if !FdStack.is_empty(cur) && (req_hash == 0u64 || (cur.item_hash == req_hash && cur.meta_id == req_meta)) {
+        if !FdStack.is_empty(cur) && !FdStack.is_opaque(cur) && (req_hash == 0u64 || (cur.item_hash == req_hash && cur.meta_id == req_meta)) {
             let take: i32 = if left > cur.count { cur.count } else { left }
             if !simulate {
                 slots[i] = if cur.count == take { FdStack.empty() } else { FdStack.new(cur.item_hash, cur.count - take, cur.meta_id) }
