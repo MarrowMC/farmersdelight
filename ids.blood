@@ -90,6 +90,8 @@ pub const FD_CFG_TRANSIENT_SCREEN: str = "farmersdelight.__active_screen"
 pub const FD_SAVE_KEY_WORLD: u64 = 0x4644_5341_5645_3031u64
 /// Deferred world-drop save blob key (`"FDDROP01"`).
 pub const FD_SAVE_KEY_PENDING_DROPS: u64 = 0x4644_4452_4F50_3031u64
+/// Component bytes of stored items save blob key (`"FDCOMP01"`).
+pub const FD_SAVE_KEY_COMPONENTS: u64 = 0x4644_434F_4D50_3031u64
 /// Invalid component metadata sentinel matching `ComponentInternBridge.META_ID_INVALID`.
 pub const FD_META_INVALID: u32 = 0xFFFF_FFFFu32
 

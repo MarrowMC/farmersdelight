@@ -40,6 +40,10 @@ pub const MAX_PENDING_DROPS: u64 = 4096u64
 pub const DROPS_SAVE_MAGIC: u32 = 0x5044_4446u32
 /// Deferred world-drop save blob format version.
 pub const DROPS_SAVE_VERSION: u32 = 1u32
+/// Component-bytes save blob magic (`"FDCM"` little-endian).
+pub const COMPONENTS_SAVE_MAGIC: u32 = 0x4D43_4446u32
+/// Component-bytes save blob format version.
+pub const COMPONENTS_SAVE_VERSION: u32 = 1u32
 /// Network packet magic (`"FD"`).
 pub const NET_MAGIC: u16 = 0x4446u16
 /// Network packet protocol version.
@@ -1979,6 +1983,144 @@ pub fn decode_pending_drops(raw: [u8]) -> Option<Vec<(PosKey, FdStack)>> {
             return .None
         }
         out.push((pos, st))
+        i += 1u32
+    }
+    if at != src.len() {
+        return .None
+    }
+    .Some(move out)
+}
+
+priv fn sv_remap_meta(map: Map<u32, u32>, mut seen: Set<u32>, meta_id: u32) -> u32 {
+    if meta_id == 0u32 || meta_id == FD_META_INVALID {
+        return meta_id
+    }
+    let next: u32 = map.lookup(meta_id) ?? meta_id
+    seen.insert(next)
+    next
+}
+
+priv fn sv_remap_stack(map: Map<u32, u32>, mut seen: Set<u32>, s: FdStack) -> FdStack {
+    if FdStack.is_empty(s) {
+        return s
+    }
+    FdStack { item_hash: s.item_hash, count: s.count, meta_id: sv_remap_meta(map, mut seen, s.meta_id) }
+}
+
+/// Rewrites the `meta_id` of every item stored in `w` through `map` and adds the resulting IDs to
+/// `seen`. `pot_meals` is left alone: its IDs are our own and derived from the meal.
+pub fn FdWorld.remap_meta_ids(mut w: FdWorld, map: Map<u32, u32>, mut seen: Set<u32>) {
+    let i: u64 = 0u64
+    while i < w.stoves.len() {
+        let s: StoveState = w.stoves[i]
+        let k: u64 = 0u64
+        while k < STOVE_SLOTS {
+            s.slots[k] = sv_remap_stack(map, mut seen, s.slots[k])
+            k += 1u64
+        }
+        w.stoves[i] = s
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.pots.len() {
+        let pot: CookingPotState = w.pots[i]
+        let k: u64 = 0u64
+        while k < POT_TOTAL_SLOTS {
+            pot.slots[k] = sv_remap_stack(map, mut seen, pot.slots[k])
+            k += 1u64
+        }
+        w.pots[i] = pot
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.skillets.len() {
+        let sk: SkilletState = w.skillets[i]
+        sk.skillet_meta_id = sv_remap_meta(map, mut seen, sk.skillet_meta_id)
+        sk.stored = sv_remap_stack(map, mut seen, sk.stored)
+        w.skillets[i] = sk
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.boards.len() {
+        let cb: CuttingBoardState = w.boards[i]
+        cb.stored = sv_remap_stack(map, mut seen, cb.stored)
+        w.boards[i] = cb
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.containers.len() {
+        let c: Container27State = w.containers[i]
+        let k: u64 = 0u64
+        while k < C27_SLOTS {
+            c.slots[k] = sv_remap_stack(map, mut seen, c.slots[k])
+            k += 1u64
+        }
+        w.containers[i] = c
+        i += 1u64
+    }
+}
+
+/// `FdWorld.remap_meta_ids` for queued world drops.
+pub fn remap_pending_drop_meta_ids(mut drops: Vec<(PosKey, FdStack)>, map: Map<u32, u32>, mut seen: Set<u32>) {
+    let i: u64 = 0u64
+    while i < drops.len() {
+        let (pos, s) = drops[i]
+        drops[i] = (pos, sv_remap_stack(map, mut seen, s))
+        i += 1u64
+    }
+}
+
+/// Encodes `(meta_id, component bytes)` rows into a checksummed `FDCM` v1 blob.
+pub fn encode_components(ids: [u32], raws: [Vec<u8>]) -> Vec<u8> {
+    let p: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    p.push_u32_le(ids.len().to_u32())
+    let i: u64 = 0u64
+    while i < ids.len() {
+        p.push_u32_le(ids[i])
+        p.push_u32_le(raws[i].len().to_u32())
+        p.push_bytes(raws[i].view_of())
+        i += 1u64
+    }
+    let pv: [u8] = p.view_of()
+    let csum: u64 = prim.id_hash_full(pv)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(SAVE_HEADER_BYTES + pv.len())
+    out.push_u32_le(COMPONENTS_SAVE_MAGIC)
+    out.push_u32_le(COMPONENTS_SAVE_VERSION)
+    out.push_u32_le(pv.len().to_u32())
+    out.push_u32_le(0u32)
+    out.push_u64_le(csum)
+    out.push_bytes(pv)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Decodes an `FDCM` v1 blob into `(meta_id, start, end)` rows over `raw`, or `.None` on corruption.
+pub fn decode_components(raw: [u8]) -> Option<Vec<(u32, u64, u64)>> {
+    if raw.len() < SAVE_HEADER_BYTES {
+        return .None
+    }
+    if wire.get_u32_le(raw, 0u64) != COMPONENTS_SAVE_MAGIC || wire.get_u32_le(raw, 4u64) != COMPONENTS_SAVE_VERSION {
+        return .None
+    }
+    let plen: u64 = wire.get_u32_le(raw, 8u64).to_u64()
+    if wire.get_u32_le(raw, 12u64) != 0u32 || SAVE_HEADER_BYTES + plen != raw.len() {
+        return .None
+    }
+    let src: [u8] = raw[SAVE_HEADER_BYTES..raw.len()]
+    if prim.id_hash_full(src) != wire.get_u64_le(raw, 16u64) {
+        return .None
+    }
+    let at: u64 = 0u64
+    let .Some(count) = sv_get_u32(src, mut at) else { return .None }
+    let out: Vec<(u32, u64, u64)> = Vec.new<(u32, u64, u64)>()
+    let i: u32 = 0u32
+    while i < count {
+        let .Some(mid) = sv_get_u32(src, mut at) else { return .None }
+        let .Some(n) = sv_get_u32(src, mut at) else { return .None }
+        if n == 0u32 || src.len() - at < n.to_u64() {
+            return .None
+        }
+        out.push((mid, SAVE_HEADER_BYTES + at, SAVE_HEADER_BYTES + at + n.to_u64()))
+        at += n.to_u64()
         i += 1u32
     }
     if at != src.len() {

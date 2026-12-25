@@ -1443,3 +1443,88 @@ test "simhost_basket_opaque_slot_and_fault_conservation" {
     }
     marrow.sim_close(move sim)
 }
+
+priv fn t_damage_patch(damage: i32) -> Vec<u8> {
+    let p: component.ComponentPatch = component.ComponentPatch.new()
+    component.ComponentPatch.set_key(mut p, component.KEY_DAMAGE, component.encode_i32_payload(damage).view_of())
+    component.encode_patch_checked(p) ?? Vec.new<u8>()
+}
+
+priv fn t_meta_has_bytes(meta_id: u32, want: Vec<u8>) -> bool needs { marrow.WorldRead } {
+    let out: [u8; 256] = [0u8; 256]
+    let n: i64 = marrow.WorldRead.component_export(meta_id, mut out)
+    n > 0i64 && std.bytes.eq(out[0u64..n.to_u64()], want.view_of())
+}
+
+test "item_components_follow_their_item_across_a_reload" {
+    let sim = marrow.sim_new()
+    let raw_a: Vec<u8> = t_damage_patch(5i32)
+    let raw_b: Vec<u8> = t_damage_patch(9i32)
+    let h_pick: u64 = mc_hash("diamond_pickaxe")
+    let pos: PosKey = pos_key(0i32, 0i32, 64i32, 2i32)
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        let mid_a: u32 = marrow.WorldWrite.component_merge(0u32, raw_a.view_of())
+        let mid_b: u32 = marrow.WorldWrite.component_merge(0u32, raw_b.view_of())
+        assert mid_a != 0u32 && mid_b != 0u32 && mid_a != mid_b
+        let .Some(lease) = hk_claim() else { assert false; return }
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        let c: Container27State = Container27State.new(pos, C27_CABINET, 2u8, fd_hash("oak_cabinet"))
+        c.slots[0u64] = FdStack.new(h_pick, 1i32, mid_a)
+        c.slots[1u64] = FdStack.new(h_pick, 1i32, mid_b)
+        sl[0u64].world.containers.push(c)
+        sl[0u64].world.skillets.push(SkilletState.new(pos_key(0i32, 1i32, 64i32, 2i32), 2u8, mid_b, 1u8))
+        let board: CuttingBoardState = CuttingBoardState.new(pos_key(0i32, 2i32, 64i32, 2i32), 2u8)
+        board.stored = FdStack.new(h_pick, 1i32, mid_a)
+        sl[0u64].world.boards.push(board)
+        sl[0u64].pending_drops.push((pos, FdStack.new(h_pick, 1i32, mid_a)))
+        sl[0u64].dirty = true
+        sl[0u64].pending_drops_dirty = true
+        hk_release(move lease)
+        on_world_save()
+    }
+    // Two rejoins, the second without any change by the player. The host forgets every ID when the
+    // world closes and hands them out again in another order.
+    let round: u32 = 0u32
+    while round < 2u32 {
+        marrow.sim_clear_interned_components(sim)
+        provide { marrow.SimHost(sim) } {
+            if round == 0u32 {
+                let _: u32 = marrow.WorldWrite.component_merge(0u32, raw_b.view_of())
+            }
+            on_world_load()
+            let .Some(lease) = hk_claim() else { assert false; return }
+            let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+            let c: Container27State = sl[0u64].world.containers[0u64]
+            assert t_meta_has_bytes(c.slots[0u64].meta_id, raw_a)
+            assert t_meta_has_bytes(c.slots[1u64].meta_id, raw_b)
+            assert t_meta_has_bytes(sl[0u64].world.skillets[0u64].skillet_meta_id, raw_b)
+            assert t_meta_has_bytes(sl[0u64].world.boards[0u64].stored.meta_id, raw_a)
+            let (_, d) = sl[0u64].pending_drops[0u64]
+            assert t_meta_has_bytes(d.meta_id, raw_a)
+            hk_release(move lease)
+            on_world_save()
+        }
+        round += 1u32
+    }
+    provide { marrow.SimHost(sim) } {
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "component_blob_rejects_corruption" {
+    let ids: Vec<u32> = Vec.new<u32>()
+    ids.push(7u32)
+    let raws: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    raws.push(t_damage_patch(5i32))
+    let blob: Vec<u8> = encode_components(ids.view_of(), raws.view_of())
+    let rows: Vec<(u32, u64, u64)> = decode_components(blob.view_of()) ?? Vec.new<(u32, u64, u64)>()
+    assert rows.len() == 1u64
+    let (mid, a, b) = rows[0u64]
+    assert mid == 7u32 && std.bytes.eq(blob.view_of()[a..b], raws[0u64].view_of())
+    assert decode_components(blob.view_of()[0u64..blob.len() - 1u64]) is .None
+    blob[blob.len() - 1u64] ^= 1u8
+    assert decode_components(blob.view_of()) is .None
+}

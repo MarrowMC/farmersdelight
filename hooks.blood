@@ -1067,6 +1067,79 @@ priv fn hk_dispatch_client_c2s(mut st: FdLiveState, pkt: FdC2s) needs { marrow.N
     }
 }
 
+/// Saves the component bytes behind every stored `meta_id`. The host hands out IDs below
+/// `0x8000_0000` per session, so the number alone names some other item after a rejoin.
+priv fn hk_save_components_now(mut st: FdLiveState) needs { marrow.Core, marrow.WorldRead, marrow.Save } {
+    let none: Map<u32, u32> = Map.new<u32, u32>()
+    let seen: Set<u32> = Set.new<u32>()
+    FdWorld.remap_meta_ids(mut st.world, none, mut seen)
+    remap_pending_drop_meta_ids(mut st.pending_drops, none, mut seen)
+    let ids: Vec<u32> = Vec.new<u32>()
+    let raws: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+    let all: [u32] = seen.items_view()
+    let i: u64 = 0u64
+    while i < all.len() {
+        let mid: u32 = all[i]
+        i += 1u64
+        let probe: [u8; 0] = []
+        let total: i64 = marrow.WorldRead.component_export(mid, mut probe)
+        if total <= 0i64 || total.to_u64() > marrow.CMD_COMPONENT_INTERN_MAX_BYTES {
+            continue
+        }
+        let raw: Vec<u8> = Vec.filled<u8>(total.to_u64(), 0u8)
+        if marrow.WorldRead.component_export(mid, mut raw.view_of_mut()) != total {
+            continue
+        }
+        ids.push(mid)
+        raws.push(move raw)
+    }
+    let blob: Vec<u8> = encode_components(ids.view_of(), raws.view_of())
+    if !marrow.Save.save_blob(FD_SAVE_KEY_COMPONENTS, blob.view_of()) {
+        marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: component save_blob failed (${blob.len()} B)")
+    }
+}
+
+/// Loads the saved component bytes and returns `saved meta_id -> meta_id in this session`. The
+/// host keeps one ID per component patch, so its own answer comes first; without one the item
+/// gets an ID of ours.
+priv fn hk_load_components_now() -> Map<u32, u32> needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
+    let moved: Map<u32, u32> = Map.new<u32, u32>()
+    let probe: [u8; 0] = []
+    let len_rc: i64 = marrow.Save.load_blob(FD_SAVE_KEY_COMPONENTS, mut probe)
+    if len_rc <= 0i64 {
+        return moved
+    }
+    let buf: Vec<u8> = Vec.filled<u8>(len_rc.to_u64(), 0u8)
+    if marrow.Save.load_blob(FD_SAVE_KEY_COMPONENTS, mut buf.view_of_mut()) != len_rc {
+        marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: component save read mismatch")
+        return moved
+    }
+    let .Some(rows) = decode_components(buf.view_of()) else {
+        marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: corrupt FDCM component blob rejected")
+        return moved
+    }
+    let i: u64 = 0u64
+    while i < rows.len() {
+        let (mid, a, b) = rows[i]
+        i += 1u64
+        let raw: [u8] = buf.view_of()[a..b]
+        if mid >= component.BLOOD_META_ID_MIN && marrow.WorldWrite.component_intern(mid, raw) {
+            continue
+        }
+        let now: u32 = marrow.WorldWrite.component_merge(0u32, raw)
+        if now == 0u32 || now == FD_META_INVALID {
+            now = component.blood_meta_id_from_hash(prim.id_hash_full(raw))
+            if !marrow.WorldWrite.component_intern(now, raw) {
+                continue
+            }
+        }
+        if now != mid {
+            moved.insert(mid, now)
+        }
+    }
+    moved
+}
+
 priv fn hk_save_world_now(mut st: FdLiveState) -> bool needs { marrow.Core, marrow.Save } {
     if st.load_failed {
         marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: skipping save because last world load failed")
@@ -1099,6 +1172,18 @@ priv fn hk_save_pending_drops_now(mut st: FdLiveState) -> bool needs { marrow.Co
     } else {
         marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: pending-drops save_blob failed (${blob.len()} B)")
         false
+    }
+}
+
+priv fn hk_save_unsaved_now(mut st: FdLiveState) needs { marrow.Core, marrow.WorldRead, marrow.Save } {
+    if (st.dirty && !st.load_failed) || (st.pending_drops_dirty && !st.pending_drops_load_failed) {
+        hk_save_components_now(mut st)
+    }
+    if st.dirty {
+        let _: bool = hk_save_world_now(mut st)
+    }
+    if st.pending_drops_dirty {
+        let _: bool = hk_save_pending_drops_now(mut st)
     }
 }
 
@@ -1397,12 +1482,7 @@ pub fn on_shutdown() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, m
             ft_refund_held_skillet(mut sl[0u64], 0u64)
         }
         hk_flush_pending_drops(mut sl[0u64])
-        if sl[0u64].dirty {
-            let _: bool = hk_save_world_now(mut sl[0u64])
-        }
-        if sl[0u64].pending_drops_dirty {
-            let _: bool = hk_save_pending_drops_now(mut sl[0u64])
-        }
+        hk_save_unsaved_now(mut sl[0u64])
         hk_unregister_all_ports(sl[0u64].world)
         hk_clear_ui_only(mut sl[0u64])
         hk_release(move lease)
@@ -2836,7 +2916,14 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
     sl[0u64].c2s_this_tick = 0u32
     sl[0u64].biome_buckets.clear()
     sl[0u64].held_skillets.clear()
+    let moved: Map<u32, u32> = hk_load_components_now()
+    let seen: Set<u32> = Set.new<u32>()
     hk_load_pending_drops_now(mut sl[0u64])
+    if moved.len() > 0u64 {
+        // The next save replaces the component blob, so both blobs that use its IDs go with it.
+        remap_pending_drop_meta_ids(mut sl[0u64].pending_drops, moved, mut seen)
+        sl[0u64].pending_drops_dirty = sl[0u64].pending_drops_on_disk
+    }
     sl[0u64].cfg = load_fd_config()
     ft_apply_vanilla_item_defaults(sl[0u64].cfg)
     sl[0u64].defaults_applied = true
@@ -2877,8 +2964,12 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
     match decode_world_save(buf.view_of()) {
         .Some(w) => {
             sl[0u64].world = move w
+            FdWorld.remap_meta_ids(mut sl[0u64].world, moved, mut seen)
             sl[0u64].load_failed = false
-            sl[0u64].dirty = false
+            sl[0u64].dirty = moved.len() > 0u64
+            if sl[0u64].dirty {
+                marrow.Save.mark_dirty()
+            }
             hk_register_all_ports(sl[0u64].world)
             ft_sync_all_comparators(sl[0u64].cat, sl[0u64].world)
             let pmi: u64 = 0u64
@@ -2905,16 +2996,11 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
 }
 
 /// World save hook (`HOOK_WORLD_SAVE`).
-pub fn on_world_save() needs { marrow.Core, marrow.Save } {
+pub fn on_world_save() needs { marrow.Core, marrow.WorldRead, marrow.Save } {
     let .Some(lease) = hk_claim() else { return }
     defer hk_release(move lease)
     let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
-    if sl[0u64].dirty {
-        let _: bool = hk_save_world_now(mut sl[0u64])
-    }
-    if sl[0u64].pending_drops_dirty {
-        let _: bool = hk_save_pending_drops_now(mut sl[0u64])
-    }
+    hk_save_unsaved_now(mut sl[0u64])
 }
 
 /// Player join hook (`HOOK_PLAYER_JOIN`).
