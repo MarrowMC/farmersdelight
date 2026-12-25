@@ -1,0 +1,34 @@
+{
+  "entries": [
+    {
+      "pool": "minecraft:village/plains/houses",
+      "location": "farmersdelight:village/houses/plains_compost_pile",
+      "weight": 5,
+      "projection": "rigid"
+    },
+    {
+      "pool": "minecraft:village/snowy/houses",
+      "location": "farmersdelight:village/houses/snowy_compost_pile",
+      "weight": 3,
+      "projection": "rigid"
+    },
+    {
+      "pool": "minecraft:village/savanna/houses",
+      "location": "farmersdelight:village/houses/savanna_compost_pile",
+      "weight": 4,
+      "projection": "rigid"
+    },
+    {
+      "pool": "minecraft:village/desert/houses",
+      "location": "farmersdelight:village/houses/desert_compost_pile",
+      "weight": 3,
+      "projection": "rigid"
+    },
+    {
+      "pool": "minecraft:village/taiga/houses",
+      "location": "farmersdelight:village/houses/taiga_compost_pile",
+      "weight": 4,
+      "projection": "rigid"
+    }
+  ]
+}

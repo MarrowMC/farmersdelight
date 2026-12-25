@@ -2,32 +2,45 @@
 
 An **unofficial, clean-room Marrow port** of [Farmer's Delight](https://github.com/vectorwing/FarmersDelight) (`v1.3.4`, MIT) written in Blood for standalone vanilla Minecraft `26.4.1`.
 
+![Farmer's Delight kitchen showcase on standalone Minecraft 26.4.1](./docs/cover.webp)
+
 > Not made by, endorsed by, or affiliated with vectorwing or the upstream Farmer's Delight contributors. See `LICENSE`, `LICENSE-UPSTREAM`, and `THIRD_PARTY_NOTICES.md`.
 
 ## Status
 
-**In progress (`BLOCKED_ON_CORE`).** No `v0.0.1` release is tagged yet. See `PARITY.md` for the complete feature-by-feature manifest and the exact Marrow core primitives (`FD-GAP-01` through `FD-GAP-16`) still required for 100% parity.
+**Blocked on 3 small Marrow core sign bugs (`FD-FU-01..03`).** No `v0.0.1` release is tagged yet. All 16 original `FD-GAP-01..16` surfaces are wired in Blood, assets, and data on `snap-94aee11e` (`SDK_SCHEMA_HASH=0x64A2ADAA27C2D0CB`). Only player-placed wall/wall-hanging canvas signs, the `SignEditScreen` / `HangingSignEditScreen` aliased GUI texture, and dark-sign default white text on player placement await a small host fix in Marrow core. See `PARITY.md` for the full manifest.
 
-### Working Now
+## Features
 
-- **Content pack (`MCNT` + `MSH2` + `MBSP` + `MBLB` + `MRC2`):** All 132 blocks, 185 items (184 in the `Farmer's Delight` creative tab with `stove` icon, 1 hidden debug item), 20 sound events (14 MIT `.ogg` files), 2 effects, 3 particles, 1 entity, 1 enchantment (`backstabbing`), 1 damage type (`stove_burn`), 45 localizations, and 304 compiled `MRC2` recipes for JEI.
-- **Assets & data (`26.4.1`):** 132 blockstates, 182 block models, 186 item models, 185 client item definitions, 420 textures (vanilla-derived GUI sheets excluded and rebuilt with native `kit_vanilla` 9-slice bevels), 169 vanilla-serializer recipes, 135 custom recipes, `farmersdelight`/`c`/`minecraft` tags, 146 loot tables, 190 active advancements, 8 `villager_trade` files, and 5 village compost pile structures.
-- **Workstations & GUIs:**
-  - **Stove:** 6-slot campfire cooking, lit-on-place, shovel/water-bucket extinguish, flint-and-steel/fire-charge relight, cooling when unlit, blocked-above ejection, crackle audio.
-  - **Cooking Pot:** Native 9-slot Minecraft-style GUI with heat/conductor detection, custom pot-shaped meal slot, ladle & empty-bowl hint, toggleable 4-tab Recipe Book (search, cookable filter, pagination, atomic click-to-fill), all 28 recipes (exact bipartite matching), ingredient remainders, auto-serving, direct bowl serving, XP, portable `MCP1` stored-meal break/place, boiling audio, and `PortBus` endpoints.
-  - **Skillet (block):** Stack cooking over heat with Fire Aspect scaling (120/90/60 ticks), waterlogged ejection, add/sizzle audio, and `meta_id` preservation on break.
-  - **Cutting Board:** Place/carve/remove and all 105 cutting and salvaging recipes with Fortune-scaled bonus outputs and per-recipe audio.
-  - **Cabinets (11) & Baskets (2):** 27-slot native GUI, cabinet `open`/`close` blockstate and sounds, basket 6-facing hollow collision shapes and directional item-entity collection, and `PortBus` endpoints.
-- **World interactions & persistence:** Rich Soil hoe-tilling, knife pumpkin carving, seed/onion planting on farmland, rope downward extension and sneak-empty-hand reeling, pie knife slicing, feast serving (including 8-serving Rice Roll Medley), deterministic `HOOK_CHUNK_GEN` wild crop patches, checksummed `FDSV` v1 world saves (zero persisted UI state), all 23 config options, and bounded server-authoritative `NetC2s`/`NetS2c` codecs.
+- **Content (`MCNT` + `MSH2` + `MBSP` + `MBLB` + `MBLX` + `MITX` + `MENB` + `MRC2`):** 132 blocks (64 + 68 canvas signs), 185 items (184 in the `Farmer's Delight` creative tab with `stove` icon, 1 hidden `debug_pumpkin_pie`), 20 sound events (14 MIT `.ogg` files), 2 status effects (`nourishment`, `comfort`), 3 particles (`steam`, `star`, `sparkle`), 1 thrown-item entity (`rotten_tomato`), 1 enchantment (`backstabbing`), 1 damage type (`stove_burn`), 45 localizations, and 304 compiled `MRC2` recipes.
+- **Kitchen & 3D rendering:**
+  - **Stove:** 6-slot campfire cooking with in-world 3D items, smoke particles, shovel/water-bucket extinguish, flint-and-steel/fire-charge relight, tool wear, and `stove_burn` step-on damage.
+  - **Cooking Pot:** Native 9-slice GUI with toggleable Recipe Book (4 tabs, search, cookable filter, atomic fill), `support=none|handle|tray`, `steam` particles, XP orbs, comparator output, dynamic sided `.PortIo` hopper access, and portable meal preservation via `MCP1` (`marrow:bar` blue serving bar + embedded `CookingPotTooltip` with 16x16 meal icon).
+  - **Skillet:** Placed cooking with stacked 3D items, campfire tray support, and `.PortIo`, plus handheld cooking near heat sources with first-person flat pan model, 3D ingredient, and left-click mid-air flip. Melee weapon with `+1.0` knockback and strong/weak hit sounds.
+  - **Cutting Board:** 105 cutting recipes with Fortune bonus, flat / upright 3D block / carved-tool rendering, item particles, tool wear, `use_cutting_board` advancement, `.PortIo`, and Dispenser automation.
+  - **Cabinets (11) & Baskets (2):** 27-slot GUIs, open/close blockstate, comparator output, 6-face `.PortIo` hopper access, and atomic directional Basket item suction (redstone-toggleable `enabled`).
+- **Farming, soils, feasts & building:**
+  - `organic_compost` -> `rich_soil` -> `rich_soil_farmland` (hoe-tilling, hydration, mushroom-to-colony conversion, random-tick crop boost), all 7 cultivated crops (including waterlogged `rice` + `rice_panicles` and climbing `tomatoes_on_rope`), 8 wild crops (including 2-block submerged `wild_rice` worldgen and 6 suspicious-stew effects), and 2 shearable mushroom colonies.
+  - 4 pies (including placeable vanilla `pumpkin_pie`, knife slicing, and direct eating) and 6 feasts with `servings` blockstates, per-state `MSH2` shapes, and comparator output.
+  - `safety_net` (0 fall damage + bounce), `straw_bale` and `rice_bale` (0.2x fall damage, flammability, campfire signal smoke), `rope` (extend, sneak-reel, bell sound), `rope_fence` / `rope_fence_gate`, `tatami` pairing, and 2-block `full_tatami_mat`.
+  - 68 canvas signs and hanging canvas signs converted to Minecraft `26.4.1` `32x32` block textures and `24x26` / `16x16` GUI textures (pending `FD-FU-01..03` for wall-item placement, edit-screen alias, and default white text).
+- **Items, crafting, combat, loot & world:**
+  - 80 foods/drinks with `Consumable`, `use_remainder`/`craft_remainder`, 38 compostables, 24 fuels, 4 villager foods, `milk_bottle` / `hot_cocoa` / `melon_juice` / `melon_popsicle` effects, `dog_food` and `horse_feed` pet feeding, and config-gated stackable vanilla soups (16) + buffed Rabbit Stew (`14` nutrition, `21.0` saturation).
+  - Custom crafting (`marrow:custom_crafting`): `wheat_dough_from_water` (keeps full water bucket), `food_serving` (serves from a filled Cooking Pot), and 3 config-gated vanilla crop crates.
+  - 5 knives (`#farmersdelight:mineable/knife`, repairable, pumpkin carving, vanilla cake/candle-cake slicing, `Backstabbing` I-III), throwable `rotten_tomato`, and all 37 global loot modifiers (14 chest tables, 12 block, 11 entity).
+  - Pixel-aligned `Nourishment` (gilded hunger bar, allows eating when full) and `Comfort` (frosted health bar) `HOOK_HUD_PHASE` overlays, plus `HOOK_ITEM_TOOLTIP` lines (verified co-loaded with AppleSkin).
+  - 5 village compost-pile structures (`pool_additions.json`), 5 village farm crop processor lists (`processor_additions.json`), 8 `villager_trade` entries, and all 23 upstream config options.
 
-## Build and Test
+## Development
 
 ```powershell
-marrow test . --sdk <marrow-sdk-dir> --db <temp-db>
-marrow fuse --compile . -o farmersdelight.clot --mc 26.4.1 --sdk <marrow-sdk-dir> --db <temp-db> --include-c-tags
+marrow check . --strict-wiring
+marrow test .
+marrow fuse --compile . -o farmersdelight.clot --mc 26.4.1 --release --include-c-tags
 ```
 
-## License
+## License & Attribution
 
-- Clean-room Blood source code: MIT (`LICENSE`, Copyright (c) 2026 MarrowMC contributors).
-- Upstream Farmer's Delight assets and data: MIT (`LICENSE-UPSTREAM`, Copyright (c) 2020 vectorwing). See `THIRD_PARTY_NOTICES.md` for pinned SHA and exclusions.
+- Original Farmer's Delight assets and design: Copyright (c) vectorwing, MIT License (`LICENSE-UPSTREAM`).
+- Clean-room Blood port for Marrow: MIT License (`LICENSE`).
+- Vanilla-derived GUI PNGs were excluded and rebuilt with native `kit_vanilla` 9-slice bevels and clean-room pixel icons. See `THIRD_PARTY_NOTICES.md`.

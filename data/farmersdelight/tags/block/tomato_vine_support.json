@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:supports_crops",
+    "farmersdelight:tomatoes",
+    "farmersdelight:tomatoes_on_rope",
+    "farmersdelight:budding_tomatoes"
+  ]
+}

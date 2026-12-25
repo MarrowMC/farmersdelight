@@ -162,9 +162,45 @@ priv fn wg_scatter_patch(
     }
 }
 
+priv fn wg_scatter_wild_rice(
+    dim: i32,
+    ox: i32,
+    oy: i32,
+    oz: i32,
+    lower_state: u32,
+    upper_state: u32,
+    mut rng: prim.SplitMix64,
+) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let placed: u32 = 0u32
+    let t: u32 = 0u32
+    while t < 48u32 && placed < 8u32 {
+        let dx: i32 = rng.next_range(13u64).to_i32() - 6i32
+        let dz: i32 = rng.next_range(13u64).to_i32() - 6i32
+        let px: i32 = ox + dx
+        let pz: i32 = oz + dz
+        let dy: i32 = -3i32
+        while dy <= 3i32 {
+            let py: i32 = oy + dy
+            let cur: str = wg_read_state_name(marrow.WorldRead.get_block(dim, px, py, pz))
+            if cur == "minecraft:water[level=0]" || cur == "minecraft:water" {
+                let above_id: u32 = marrow.WorldRead.get_block(dim, px, py + 1i32, pz)
+                if above_id == 0u32 {
+                    let below: str = wg_read_state_name(marrow.WorldRead.get_block(dim, px, py - 1i32, pz))
+                    if wg_is_dirt(below) || wg_is_sand(below) {
+                        marrow.WorldWrite.set_block(dim, px, py, pz, lower_state)
+                        marrow.WorldWrite.set_block(dim, px, py + 1i32, pz, upper_state)
+                        placed += 1u32
+                        break
+                    }
+                }
+            }
+            dy += 1i32
+        }
+        t += 1u32
+    }
+}
+
 /// Runs deterministic wild crop and mushroom colony generation for a newly generated Overworld chunk.
-/// Note: `wild_rice` (2-block submerged `half=lower/upper`) awaits `FD-GAP-01` + `FD-GAP-02`
-/// (`MBSP` `half` property and `SimpleWaterloggedBlock`).
 @overflow(wrap)
 pub fn generate_wild_crops_in_chunk(
     dim: i32,
@@ -234,6 +270,14 @@ pub fn generate_wild_crops_in_chunk(
             if wg_mod_state("wild_tomatoes") is .Some(p) {
                 let sec: u32 = marrow.WorldRead.block_state_id("minecraft:dead_bush") ?? 0u32
                 wg_scatter_patch(dim, ox, oy, oz, p, sec, 2u8, mut rng)
+            }
+        }
+    } else if bucket == BIOME_WET {
+        if rng.next_range(20u64) == 0u64 {
+            if marrow.WorldRead.block_state_id("farmersdelight:wild_rice[half=lower,waterlogged=true]") is .Some(lo) {
+                if marrow.WorldRead.block_state_id("farmersdelight:wild_rice[half=upper,waterlogged=false]") is .Some(hi) {
+                    wg_scatter_wild_rice(dim, ox, oy, oz, lo, hi, mut rng)
+                }
             }
         }
     } else if bucket == BIOME_MUSHROOM {

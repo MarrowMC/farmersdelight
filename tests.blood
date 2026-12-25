@@ -90,8 +90,8 @@ test "mcnt_and_mrcp_pack_counts_and_integrity" {
     }
     assert tab.icon_item_id == stove_idx
 
-    // Verify block bases (straw_bale pillar, rope_fence, rope_fence_gate) and MSH2/MBSP.
-    assert content.block_base_count(mcnt.view_of()) == 3u32
+    // Verify block bases (rope_fence, rope_fence_gate, 68 canvas signs = 70) and MSH2/MBSP.
+    assert content.block_base_count(mcnt.view_of()) == 70u32
     assert content.block_state_prop_count(mcnt.view_of()) > 0u32
     let msh2: [u8] = content.mcnt_msh2_slice(mcnt.view_of())
     assert content.msh2_verify(msh2)
@@ -559,7 +559,7 @@ test "recipe_book_fill_atomic_and_pot_meal_mcp1" {
         return
     }
     assert mid >= component.BLOOD_META_ID_MIN && mid <= component.BLOOD_META_ID_MAX
-    assert component.has_wrapped_custom_data_mcp1(wrapped.view_of())
+    assert component.is_valid_canonical_patch(wrapped.view_of())
     let w: FdWorld = FdWorld.new()
     FdWorld.put_pot_meal(mut w, PotMealEntry { meta_id: mid, meal, container_hash: mc_hash("bowl") })
     let raw: Vec<u8> = encode_world_save(w)
@@ -636,14 +636,413 @@ test "simhost_all_hooks_smoke_and_corrupt_save_guard" {
         on_block_break()
         on_item_action()
         on_combat_damage()
+        on_effect_tick()
+        on_loot_modify()
+        on_entity_interact()
+        on_block_event()
+        on_craft_eval()
+        on_port_io()
         on_server_tick()
         on_client_tick()
         on_input()
         on_hud_2d()
+        on_hud_phase()
+        on_item_tooltip()
+        on_world_render_instanced()
         on_net_c2s()
         on_net_s2c()
         on_chunk_unload()
         on_player_leave()
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "pot_meal_mcp1_bar_and_decode_roundtrip" {
+    assert pot_bar_width(0i32) == 0u8
+    assert pot_bar_width(1i32) == 1u8
+    assert pot_bar_width(32i32) == 7u8
+    assert pot_bar_width(64i32) == 13u8
+    assert pot_bar_width(128i32) == 13u8
+
+    let meal: FdStack = FdStack.new(fd_hash("beef_stew"), 12i32, 0u32)
+    let bowl: u64 = mc_hash("bowl")
+    let .Some((mid, wrapped)) = encode_pot_meal_mcp1(meal, bowl) else {
+        assert false
+        return
+    }
+    assert mid != 0u32 && mid != FD_META_INVALID
+    let .Some((dec_meal, dec_ch)) = decode_pot_meal_mcp1(wrapped.view_of()) else {
+        assert false
+        return
+    }
+    assert dec_meal == meal && dec_ch == bowl
+
+    // Verify marrow:bar payload (5 bytes: width=3, rgb=0x006666FF LE).
+    let .Some(patch) = component.decode_patch(wrapped.view_of()) else {
+        assert false
+        return
+    }
+    let .Some(bar) = component.ComponentPatch.get_payload(patch, "marrow:bar") else {
+        assert false
+        return
+    }
+    assert bar.len() == 5u64
+    assert bar[0u64] == pot_bar_width(12i32)
+    assert wire.get_u32_le(bar, 1u64) == 0x0066_66FFu32
+
+    // Reject malformed payloads.
+    let bad: [u8; 4] = [1u8, 2u8, 3u8, 4u8]
+    assert decode_pot_meal_bytes(bad) is .None
+    assert decode_pot_meal_mcp1(bad) is .None
+}
+
+test "zero_alloc_math_and_state_prop_parser" {
+    assert parse_state_int_prop("farmersdelight:cabbages[age=7]", "age", 0u8) == 7u8
+    assert parse_state_int_prop("farmersdelight:apple_pie[bites=3,facing=north]", "bites", 0u8) == 3u8
+    assert parse_state_int_prop("farmersdelight:rice_roll_medley_block[facing=east,servings=8]", "servings", 0u8) == 8u8
+    assert parse_state_int_prop("farmersdelight:cabbages[stage=5,age=2]", "age", 9u8) == 2u8
+    assert parse_state_int_prop("farmersdelight:rich_soil", "age", 42u8) == 42u8
+    assert parse_state_int_prop("farmersdelight:x[age=999]", "age", 1u8) == 1u8
+
+    assert pie_comparator_signal(0u8) == 4u8
+    assert pie_comparator_signal(3u8) == 1u8
+    assert pie_comparator_signal(4u8) == 0u8
+    assert feast_comparator_signal(4u8) == 4u8
+    assert feast_comparator_signal(8u8) == 8u8
+    assert feast_comparator_signal(20u8) == 15u8
+
+    assert skillet_cooking_time(600u32, 0u8) == 120u32
+    assert skillet_cooking_time(600u32, 1u8) == 90u32
+    assert skillet_cooking_time(600u32, 2u8) == 60u32
+    assert stack_render_model_count(1i32, 64i32) == 1u32
+    assert stack_render_model_count(2i32, 64i32) == 2u32
+    assert stack_render_model_count(64i32, 64i32) == 5u32
+
+    let (dx0, dz0) = stove_slot_world_offset(2u8, 0u64)
+    let (dx1, dz1) = stove_slot_world_offset(3u8, 0u64)
+    assert dx0 == 0.3 && dz0 == 0.2
+    assert dx1 == -0.3 && dz1 == -0.2
+    assert facing_to_yrot_deg(2u8) == 180.0f32 && facing_to_yrot_deg(3u8) == 0.0f32
+
+    // Candle cake & helper tables.
+    assert fd_candle_for_cake(mc_hash("candle_cake")) == mc_hash("candle")
+    assert fd_candle_for_cake(mc_hash("red_candle_cake")) == mc_hash("red_candle")
+    assert fd_candle_for_cake(mc_hash("cake")) == 0u64
+    assert fd_is_harmful_effect(mc_hash("poison")) && !fd_is_harmful_effect(mc_hash("speed"))
+    assert fd_format_duration_mmss(3600i32) == "03:00"
+    assert fd_format_duration_mmss(100i32) == "00:05"
+    assert fd_is_placeable_item(fd_hash("roast_chicken_block")) && !fd_is_placeable_item(fd_hash("roast_chicken"))
+    assert ft_chest_bonus_table(mc_hash("chests/village/village_plains_house")) == fd_hash("chests/fd_village_plains_house")
+    assert ft_chest_bonus_table(mc_hash("chests/nonexistent")) == 0u64
+}
+
+test "mcnt_extensions_mblx_mitx_menb_and_signs" {
+    let mcnt: Vec<u8> = build_content_defs()
+    let .Ok(view) = content.ContentPackView.open(mcnt.view_of()) else {
+        assert false
+        return
+    }
+    // 1 thrown-item entity (rotten_tomato).
+    assert view.entity_base_count() == 1u32
+    let .Some(rt_idx) = content.find_index(mcnt.view_of(), content.TBL_ENTITY, fd_hash("rotten_tomato")) else {
+        assert false
+        return
+    }
+    let .Some(eb) = view.entity_base(mcnt.view_of(), rt_idx) else {
+        assert false
+        return
+    }
+    assert eb.kind == content.ENT_BASE_THROWN_ITEM
+    assert eb.default_item_hash == fd_hash("rotten_tomato")
+    assert eb.hit_sound_hash == fd_hash("entity.rotten_tomato.hit")
+    assert eb.break_particle_count == 8u8
+
+    // MBLX: safety_net bounce, straw_bale/rice_bale fall+smoke, pumpkin_pie clone, stove step-on.
+    assert view.block_extras_count() >= 30u32
+    let .Some(sn_ex) = content.find_block_extras_by_hash(mcnt.view_of(), fd_hash("safety_net")) else {
+        assert false
+        return
+    }
+    assert sn_ex.fall_damage_mult == 0.0f32 && sn_ex.bounce_living == 0.6f32
+    assert (sn_ex.flags & content.MBLX_BOUNCE_SUPPRESS_FALL) != 0u32
+    let .Some(sb_ex) = content.find_block_extras_by_hash(mcnt.view_of(), fd_hash("straw_bale")) else {
+        assert false
+        return
+    }
+    assert sb_ex.fall_damage_mult == 0.2f32 && (sb_ex.flags & content.MBLX_CAMPFIRE_SIGNAL_SMOKE) != 0u32
+    let .Some(pp_ex) = content.find_block_extras_by_hash(mcnt.view_of(), fd_hash("pumpkin_pie")) else {
+        assert false
+        return
+    }
+    assert pp_ex.clone_item_hash == mc_hash("pumpkin_pie")
+
+    // MITX: skillet knockback + continuous use, rice desc prefix, kelp_roll 2.4s, wild_cabbages stew effect.
+    assert view.item_extras_count() >= 80u32
+    let .Some(sk_i) = content.find_index(mcnt.view_of(), content.TBL_ITEM, fd_hash("skillet")) else {
+        assert false
+        return
+    }
+    let .Some(sk_e) = view.item_extras(mcnt.view_of(), sk_i) else {
+        assert false
+        return
+    }
+    assert sk_e.attack_knockback_milli == 1000i16 && sk_e.continuous_use_ticks == 72000u32
+    let .Some(ri_i) = content.find_index(mcnt.view_of(), content.TBL_ITEM, fd_hash("rice")) else {
+        assert false
+        return
+    }
+    let .Some(ri_e) = view.item_extras(mcnt.view_of(), ri_i) else {
+        assert false
+        return
+    }
+    assert (ri_e.flags & content.MITX_FLAG_USE_ITEM_DESC_PREFIX) != 0u32
+    assert ri_e.villager_food == 2u8 && ri_e.compost_chance_bps == 3000u16
+    let .Some(wc_i) = content.find_index(mcnt.view_of(), content.TBL_ITEM, fd_hash("wild_cabbages")) else {
+        assert false
+        return
+    }
+    let .Some(wc_e) = view.item_extras(mcnt.view_of(), wc_i) else {
+        assert false
+        return
+    }
+    assert wc_e.stew_eff_count == 1u8
+    let .Some(kr_i) = content.find_index(mcnt.view_of(), content.TBL_ITEM, fd_hash("kelp_roll")) else {
+        assert false
+        return
+    }
+    let .Some(kr_e) = view.item_extras(mcnt.view_of(), kr_i) else {
+        assert false
+        return
+    }
+    assert kr_e.consume_seconds > 2.39f32 && kr_e.consume_seconds < 2.41f32
+
+    // Nourishment allows eating while full.
+    let .Some(ne) = content.find_effect(mcnt.view_of(), fd_hash("nourishment")) else {
+        assert false
+        return
+    }
+    assert (ne.flags & content.EFF_FLAG_ALLOW_ALWAYS_EAT) != 0u32
+}
+
+test "simhost_custom_crafting_dough_crates_and_food_serving" {
+    let sim = marrow.sim_new()
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+
+        // 1. DoughRecipe: wheat + water_bucket -> wheat_dough + full water_bucket remainder.
+        let ds: Vec<marrow.StackHandle> = Vec.new<marrow.StackHandle>()
+        ds.push(stack_to_handle(FdStack.new(mc_hash("wheat"), 1i32, 0u32)))
+        ds.push(stack_to_handle(FdStack.new(mc_hash("water_bucket"), 1i32, 0u32)))
+        marrow.sim_set_craft_input(sim, .Some(marrow.CraftInput {
+            recipe_hash: fd_hash("wheat_dough_from_water")
+            width: 2u8
+            height: 1u8
+            slots: move ds
+        }))
+        on_craft_eval()
+        let .Some(dout) = marrow.sim_take_craft_output(sim) else {
+            assert false
+            return
+        }
+        assert stack_from_handle(dout.result) == FdStack.new(fd_hash("wheat_dough"), 1i32, 0u32)
+        assert dout.remainders.len() == 2u64
+        assert stack_from_handle(dout.remainders[1u64]) == FdStack.new(mc_hash("water_bucket"), 1i32, 0u32)
+
+        // 2. Config-gated carrot_crate: enabled -> matches, disabled -> rejected.
+        let cs: Vec<marrow.StackHandle> = Vec.new<marrow.StackHandle>()
+        let k: u64 = 0u64
+        while k < 9u64 {
+            cs.push(stack_to_handle(FdStack.new(mc_hash("carrot"), 1i32, 0u32)))
+            k += 1u64
+        }
+        marrow.sim_set_craft_input(sim, .Some(marrow.CraftInput {
+            recipe_hash: fd_hash("carrot_crate")
+            width: 3u8
+            height: 3u8
+            slots: move cs
+        }))
+        on_craft_eval()
+        let .Some(cout) = marrow.sim_take_craft_output(sim) else {
+            assert false
+            return
+        }
+        assert stack_from_handle(cout.result) == FdStack.new(fd_hash("carrot_crate"), 1i32, 0u32)
+
+        marrow.Save.cfg_set("farmersdelight.enableVanillaCropCrates", "false")
+        on_config_reload()
+        on_craft_eval()
+        assert marrow.sim_take_craft_output(sim) is .None
+
+        // 3. FoodServingRecipe: 2-serving beef_stew pot + bowl -> 1 beef_stew + 1-serving pot remainder.
+        let .Some((mid2, pl2)) = encode_pot_meal_mcp1(FdStack.new(fd_hash("beef_stew"), 2i32, 0u32), mc_hash("bowl")) else {
+            assert false
+            return
+        }
+        assert marrow.WorldWrite.component_intern(mid2, pl2.view_of())
+        let .Some(lease) = hk_claim() else { assert false; return }
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        FdWorld.put_pot_meal(mut sl[0u64].world, PotMealEntry { meta_id: mid2, meal: FdStack.new(fd_hash("beef_stew"), 2i32, 0u32), container_hash: mc_hash("bowl") })
+        hk_release(move lease)
+
+        let fs: Vec<marrow.StackHandle> = Vec.new<marrow.StackHandle>()
+        fs.push(stack_to_handle(FdStack.new(fd_hash("cooking_pot"), 1i32, mid2)))
+        fs.push(stack_to_handle(FdStack.new(mc_hash("bowl"), 1i32, 0u32)))
+        marrow.sim_set_craft_input(sim, .Some(marrow.CraftInput {
+            recipe_hash: fd_hash("food_serving")
+            width: 2u8
+            height: 1u8
+            slots: move fs
+        }))
+        on_craft_eval()
+        let .Some(fout) = marrow.sim_take_craft_output(sim) else {
+            assert false
+            return
+        }
+        assert stack_from_handle(fout.result) == FdStack.new(fd_hash("beef_stew"), 1i32, 0u32)
+        let rem_pot: FdStack = stack_from_handle(fout.remainders[0u64])
+        assert rem_pot.item_hash == fd_hash("cooking_pot") && rem_pot.count == 1i32 && rem_pot.meta_id != 0u32 && rem_pot.meta_id != mid2
+
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "simhost_port_io_and_dispenser_cutting_board" {
+    let sim = marrow.sim_new()
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        let pot_pos: PosKey = pos_key(0i32, 4i32, 64i32, 4i32)
+        let cb_pos: PosKey = pos_key(0i32, 5i32, 64i32, 4i32)
+        let .Some(lease) = hk_claim() else { assert false; return }
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        let p: CookingPotState = CookingPotState.new(pot_pos, 2u8)
+        p.slots[POT_SLOT_OUTPUT] = FdStack.new(fd_hash("beef_stew"), 3i32, 0u32)
+        sl[0u64].world.pots.push(p)
+        let cb: CuttingBoardState = CuttingBoardState.new(cb_pos, 2u8)
+        cb.stored = FdStack.new(fd_hash("cabbage"), 1i32, 0u32)
+        sl[0u64].world.boards.push(cb)
+        hk_release(move lease)
+
+        // PortIo: UP inserts into input slot 0; side inserts into container slot 7; DOWN extracts output slot 8.
+        let r_up: marrow.PortIoRequest = marrow.port_io_request_empty()
+        r_up.op = marrow.PORT_IO_OP_INSERT
+        r_up.face = 1u8
+        r_up.x = 4i32; r_up.y = 64i32; r_up.z = 4i32
+        r_up.domain = marrow.PORT_DOMAIN_ITEM
+        r_up.resource_hash = mc_hash("carrot")
+        r_up.slot_start = marrow.PORT_IO_SLOT_ANY
+        r_up.amount = 5i64
+        marrow.sim_set_port_io_request(sim, .Some(r_up))
+        on_port_io()
+        let .Some(rep1) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+        assert rep1.amount_or_total == 5i64
+
+        let r_side: marrow.PortIoRequest = r_up
+        r_side.face = 2u8
+        r_side.resource_hash = mc_hash("bowl")
+        r_side.amount = 2i64
+        marrow.sim_set_port_io_request(sim, .Some(r_side))
+        on_port_io()
+        let .Some(rep2) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+        assert rep2.amount_or_total == 2i64
+
+        let r_dn: marrow.PortIoRequest = r_up
+        r_dn.op = marrow.PORT_IO_OP_EXTRACT
+        r_dn.face = 0u8
+        r_dn.resource_hash = fd_hash("beef_stew")
+        r_dn.slot_start = 0u32
+        r_dn.amount = 1i64
+        marrow.sim_set_port_io_request(sim, .Some(r_dn))
+        on_port_io()
+        let .Some(rep3) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+        assert rep3.amount_or_total == 1i64
+
+        // Dispenser with iron_knife cuts cabbage on cutting board and requests 1 durability damage.
+        let bev: marrow.BlockHookEvent = marrow.block_hook_event_empty()
+        bev.kind = marrow.BEV_DISPENSE
+        bev.x = 5i32; bev.y = 64i32; bev.z = 4i32
+        bev.block_hash = fd_hash("cutting_board")
+        bev.item = stack_to_handle(FdStack.new(fd_hash("iron_knife"), 1i32, 0u32))
+        marrow.sim_set_block_event(sim, .Some(bev))
+        on_block_event()
+        let .Some(brep) = marrow.sim_take_block_event_reply(sim) else { assert false; return }
+        assert (brep.flags & marrow.BEV_REPLY_CANCEL) != 0u32 && brep.damage == 1u32 && brep.shrink == 0u32
+
+        // wild_rice place check rejects dry air.
+        let pchk: marrow.BlockHookEvent = marrow.block_hook_event_empty()
+        pchk.kind = marrow.BEV_PLACE_CHECK
+        pchk.x = 9i32; pchk.y = 64i32; pchk.z = 9i32
+        pchk.block_hash = fd_hash("wild_rice")
+        marrow.sim_set_block_event(sim, .Some(pchk))
+        on_block_event()
+        let .Some(prep) = marrow.sim_take_block_event_reply(sim) else { assert false; return }
+        assert (prep.flags & marrow.BEV_REPLY_CANCEL) != 0u32
+
+        // Verify pot slots & emptied cutting board.
+        let .Some(lease2) = hk_claim() else { assert false; return }
+        let sl2: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease2.value.inner)
+        assert sl2[0u64].world.pots[0u64].slots[0u64] == FdStack.new(mc_hash("carrot"), 5i32, 0u32)
+        assert sl2[0u64].world.pots[0u64].slots[POT_SLOT_CONTAINER] == FdStack.new(mc_hash("bowl"), 2i32, 0u32)
+        assert sl2[0u64].world.pots[0u64].slots[POT_SLOT_OUTPUT] == FdStack.new(fd_hash("beef_stew"), 2i32, 0u32)
+        assert FdStack.is_empty(sl2[0u64].world.boards[0u64].stored)
+        hk_release(move lease2)
+
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "simhost_entity_interact_dog_food_and_world_render" {
+    let sim = marrow.sim_new()
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 2.0 })
+    let wolf: ai.EntityId = ai.EntityId { bits: (1u64 << 32u64) | 77u64 }
+    let wd: marrow.EntityDetails = marrow.entity_details_empty()
+    wd.flags = marrow.ED_FLAG_LIVING | marrow.ED_FLAG_TAMABLE | marrow.ED_FLAG_TAMED
+    wd.health = 10.0f32
+    wd.max_health = 40.0f32
+    marrow.sim_set_entity_details(sim, wolf, .Some(wd))
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        assert marrow.WorldWrite.set_player_slot(1u32, 0u16, stack_to_handle(FdStack.new(fd_hash("dog_food"), 2i32, 0u32)))
+        marrow.sim_set_entity_interact_event(sim, .Some(marrow.EntityInteractEvent {
+            kind: marrow.ENTITY_INTERACT_EV_INTERACT_ON
+            hand: 0u8
+            flags: marrow.ENTITY_INTERACT_FLAG_TARGET_LIVING | marrow.ENTITY_INTERACT_FLAG_TARGET_TAMED
+            dim: 0i32
+            player_id: 1u32
+            target_id: wolf
+            target_type_hash: mc_hash("wolf")
+            item_hash: fd_hash("dog_food")
+            item_meta_id: 0u32
+            item_count: 2i32
+            hit_pos: marrow.Vec3d { x: 1.0, y: 64.0, z: 2.0 }
+        }))
+        on_entity_interact()
+        // 1 dog_food consumed, 1 bowl returned.
+        assert stack_from_handle(marrow.WorldRead.player_slot_get(1u32, 0u16)) == FdStack.new(fd_hash("dog_food"), 1i32, 0u32)
+        assert stack_from_handle(marrow.WorldRead.player_slot_get(1u32, 1u16)) == FdStack.new(mc_hash("bowl"), 1i32, 0u32)
+
+        // Populate a stove + cutting board + skillet and verify on_world_render_instanced runs cleanly.
+        let .Some(lease) = hk_claim() else { assert false; return }
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        let stv: StoveState = StoveState.new(pos_key(0i32, 0i32, 64i32, 4i32), 2u8, true)
+        stv.slots[0u64] = FdStack.new(mc_hash("beef"), 1i32, 0u32)
+        sl[0u64].world.stoves.push(stv)
+        let cb: CuttingBoardState = CuttingBoardState.new(pos_key(0i32, 1i32, 64i32, 4i32), 2u8)
+        cb.stored = FdStack.new(fd_hash("iron_knife"), 1i32, 0u32)
+        cb.is_carved = true
+        sl[0u64].world.boards.push(cb)
+        let sk: SkilletState = SkilletState.new(pos_key(0i32, 2i32, 64i32, 4i32), 2u8, 0u32, 0u8)
+        sk.stored = FdStack.new(mc_hash("egg"), 4i32, 0u32)
+        sl[0u64].world.skillets.push(sk)
+        hk_release(move lease)
+        on_world_render_instanced()
+
         on_shutdown()
     }
     marrow.sim_close(move sim)

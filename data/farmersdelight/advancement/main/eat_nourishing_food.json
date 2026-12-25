@@ -2,7 +2,12 @@
   "parent": "farmersdelight:main/place_cooking_pot",
   "criteria": {
     "nourishment": {
-      "trigger": "minecraft:impossible"
+      "conditions": {
+        "effects": {
+          "farmersdelight:nourishment": {}
+        }
+      },
+      "trigger": "minecraft:effects_changed"
     }
   },
   "display": {

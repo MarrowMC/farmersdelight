@@ -1,0 +1,208 @@
+{
+  "entries": [
+    {
+      "target": "minecraft:farm_plains",
+      "processors": [
+        {
+          "processor_type": "minecraft:rule",
+          "rules": [
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:cabbages"
+            },
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:tomatoes"
+            },
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:onions"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "target": "minecraft:farm_savanna",
+      "processors": [
+        {
+          "processor_type": "minecraft:rule",
+          "rules": [
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:cabbages"
+            },
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:tomatoes"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "target": "minecraft:farm_snowy",
+      "processors": [
+        {
+          "processor_type": "minecraft:rule",
+          "rules": [
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:cabbages"
+            },
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:onions"
+            },
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:potatoes",
+                "probability": 0.2
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:cabbages"
+            },
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:potatoes",
+                "probability": 0.2
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:onions"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "target": "minecraft:farm_taiga",
+      "processors": [
+        {
+          "processor_type": "minecraft:rule",
+          "rules": [
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:cabbages"
+            },
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:tomatoes"
+            },
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:onions"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "target": "minecraft:farm_desert",
+      "processors": [
+        {
+          "processor_type": "minecraft:rule",
+          "rules": [
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:cabbages"
+            },
+            {
+              "input_predicate": {
+                "predicate_type": "minecraft:random_block_match",
+                "block": "minecraft:wheat",
+                "probability": 0.3
+              },
+              "location_predicate": {
+                "predicate_type": "minecraft:always_true"
+              },
+              "output_state": "farmersdelight:tomatoes"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:overrides_mushroom_light_requirement",
+    "farmersdelight:rich_soil",
+    "#minecraft:dirt"
+  ]
+}

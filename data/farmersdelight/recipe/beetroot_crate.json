@@ -1,14 +1,4 @@
 {
-  "type": "minecraft:crafting_shaped",
-  "pattern": [
-    "###",
-    "###",
-    "###"
-  ],
-  "key": {
-    "#": "minecraft:beetroot"
-  },
-  "result": {
-    "id": "farmersdelight:beetroot_crate"
-  }
+  "type": "marrow:custom_crafting",
+  "id": "farmersdelight:beetroot_crate"
 }
