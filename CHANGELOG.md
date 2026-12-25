@@ -2,6 +2,24 @@
 
 All notable changes to the unofficial Marrow port of Farmer's Delight are recorded here.
 
+## 2026-12-26 v0.0.3
+
+Mod Menu metadata and icon update for standalone vanilla Minecraft `26.4.1`. Built and verified against Marrow `v0.3.9` (`40b25370`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.8"`).
+
+### Highlights
+
+- **Mod Menu Icon & Metadata**: Farmer's Delight now displays a crisp `64x64` Cooking Pot icon along with full `MCAT` catalog metadata (homepage, issues, upstream and port credits, Upstream/Modrinth/CurseForge links, and namespace) inside Mod Menu. ([#5](https://github.com/MarrowMC/farmersdelight/pull/5))
+
+### Packaging & Compatibility
+
+#### Improvements
+
+- Added `assets/farmersdelight/icon.png` (`64x64` RGBA, 4x nearest-neighbor upscale of the MIT upstream `assets/farmersdelight/textures/item/cooking_pot.png`) and documented it in `THIRD_PARTY_NOTICES.md`. ([#5](https://github.com/MarrowMC/farmersdelight/pull/5))
+- Added `icon`, `homepage`, `issues`, `contributors`, `links` (`Upstream`, `modmenu.modrinth`, `modmenu.curseforge`), `namespaces: ["farmersdelight"]`, and `has_config_screen: false` (no in-game config screen; configuration stays file-backed via `on_config_reload`) to `marrow.blood`, keeping `include_c_tags: true` and `sdk: "^0.3.8"`. ([#5](https://github.com/MarrowMC/farmersdelight/pull/5))
+- Added `tests/e2e/05_modmenu_coload.json` to verify Mod Menu co-load rendering on live Minecraft `26.4.1`. ([#5](https://github.com/MarrowMC/farmersdelight/pull/5))
+
+**Full Changelog**: https://github.com/MarrowMC/farmersdelight/compare/v0.0.2...v0.0.3
+
 ## 2026-12-26 v0.0.2
 
 Item-conservation and packaging update for standalone vanilla Minecraft `26.4.1`. Built and verified against Marrow `v0.3.9` (`40b25370`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.8"`).

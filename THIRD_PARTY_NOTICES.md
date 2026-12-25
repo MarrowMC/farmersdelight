@@ -57,6 +57,7 @@ file:
 
 - Blockstates (132), block models (182, `render_type` stripped for `26.4.1`), item models (186), generated `26.4.1` `items/*.json` (185).
 - Block, item, entity sign, mob effect, particle, and hanging-sign canvas textures (420 files including 2 `.mcmeta`).
+- Mod Menu catalog icon `assets/farmersdelight/icon.png` (`64x64` RGBA PNG), generated as an exact 4x nearest-neighbor upscale of the MIT-licensed upstream `assets/farmersdelight/textures/item/cooking_pot.png` (`16x16`).
 - Particle definitions (3), `sounds.json` (20 events), 14 `.ogg` sound files.
 - 45 valid upstream localization JSON files (`en_us.json` plus 44 community translations merged into the MIT repo; 21 `U+2014` characters normalized to `-`, and `item.farmersdelight.debug_pumpkin_pie` added to `en_us.json`).
 - Recipes (169 vanilla-serializer recipes migrated to `26.4.1`, 135 custom recipes stored under `data/farmersdelight/marrow_recipe/`), tags (`farmersdelight`, `c`, `minecraft` migrated to `26.4.1`), loot tables (132 block including 34 wall-sign tables, 14 chest), advancements (21 main, 169 recipe, plus 28 custom-recipe unlock advancements under `marrow_advancement/`), `backstabbing` enchantment, `stove_burn` damage type, 8 `26.4.1` `villager_trade` entries, and 5 village compost pile `.nbt` structures.
