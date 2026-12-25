@@ -7,7 +7,7 @@ namespace farmersdelight
 // (Loaded, Absent, and Failed), `on_player_leave`, and `on_shutdown`.
 
 priv const MAX_C2S_PER_TICK: u32 = 32u32
-priv const MAX_SAVE_BYTES: u64 = 1_048_576u64
+priv const MAX_SAVE_BYTES: u64 = 8_388_608u64
 priv const PENDING_SLOT_GUARD_TICKS: u64 = 6u64
 
 /// Pending `set_player_slot` write used to ignore stale host-mirror echoes.
@@ -83,6 +83,10 @@ pub struct FdLiveState {
     pub pending_drops_on_disk: bool
     /// Whether the last `FD_SAVE_KEY_PENDING_DROPS` load failed (blocks overwriting it).
     pub pending_drops_load_failed: bool
+    /// Per-world cache of canonical `MCP1` component patches for stored items and pending drops.
+    pub meta_cache: FdMetaCache
+    /// Blood-range `meta_id`s in `meta_cache` awaiting a successful `WorldWrite.component_intern`.
+    pub unmirrored_meta: Vec<u32>
     /// Whether config-gated vanilla item default components are currently applied.
     pub defaults_applied: bool
     /// Previous-frame left mouse button state for handheld Skillet flip edge detection.
@@ -137,6 +141,8 @@ priv fn hk_new_live_state() -> FdLiveState {
         pending_drops_dirty: false
         pending_drops_on_disk: false
         pending_drops_load_failed: false
+        meta_cache: FdMetaCache.new()
+        unmirrored_meta: Vec.new<u32>()
         defaults_applied: false
         prev_attack_down: false
         held_skillets: Vec.new<HeldSkilletState>()
@@ -240,6 +246,202 @@ priv fn hk_play_sound(sound_hash: u64, pos: PosKey, vol: f32, pitch: f32) needs 
     marrow.WorldWrite.play_sound(sound_hash, 0u64, pos.dim, p, vol, pitch, 0u16)
 }
 
+// Reads the full canonical MCP1 patch for server-side persistence via `WorldRead.component_read`
+// (preserving `minecraft:container_loot` seeds on server hooks, unlike client-facing `component_export`).
+priv fn hk_read_host_mcp1(meta_id: u32) -> Option<Vec<u8>> needs { marrow.WorldRead } {
+    if meta_id == 0u32 || meta_id == FD_META_INVALID {
+        return .None
+    }
+    let probe: [u8; 0] = []
+    let total: i64 = marrow.WorldRead.component_read(meta_id, 0u64, mut probe)
+    if total <= component.PATCH_HEADER_BYTES.to_i64() || total.to_u64() > marrow.CMD_COMPONENT_INTERN_MAX_BYTES {
+        return .None
+    }
+    let buf: Vec<u8> = Vec.filled<u8>(total.to_u64(), 0u8)
+    let got: i64 = marrow.WorldRead.component_read(meta_id, 0u64, mut buf.view_of_mut())
+    if got != total || !is_persistable_mcp1(buf.view_of()) {
+        return .None
+    }
+    .Some(move buf)
+}
+
+priv fn hk_cache_meta_from_host(mut st: FdLiveState, meta_id: u32) needs { marrow.WorldRead } {
+    if meta_id == 0u32 || meta_id == FD_META_INVALID || FdMetaCache.contains(st.meta_cache, meta_id) {
+        return
+    }
+    if hk_read_host_mcp1(meta_id) is .Some(raw) {
+        let _: bool = FdMetaCache.put(mut st.meta_cache, meta_id, raw.view_of())
+    }
+}
+
+priv fn hk_mark_unmirrored(mut st: FdLiveState, meta_id: u32) {
+    if !is_blood_meta_id(meta_id) {
+        return
+    }
+    let i: u64 = 0u64
+    while i < st.unmirrored_meta.len() {
+        if st.unmirrored_meta[i] == meta_id {
+            return
+        }
+        i += 1u64
+    }
+    st.unmirrored_meta.push(meta_id)
+}
+
+priv fn hk_ensure_meta_live(mut st: FdLiveState, meta_id: u32) -> bool needs { marrow.WorldWrite } {
+    if meta_id == 0u32 {
+        return true
+    }
+    if meta_id == FD_META_INVALID {
+        return false
+    }
+    if st.unmirrored_meta.is_empty() {
+        return true
+    }
+    let i: u64 = 0u64
+    while i < st.unmirrored_meta.len() {
+        if st.unmirrored_meta[i] == meta_id {
+            let .Some(idx) = st.meta_cache.index.lookup(meta_id) else {
+                return false
+            }
+            if marrow.WorldWrite.component_intern(meta_id, st.meta_cache.entries[idx].bytes.view_of()) {
+                let _: Option<u32> = swap_remove_copy<u32>(mut st.unmirrored_meta, i)
+                return true
+            }
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn hk_flush_unmirrored_meta(mut st: FdLiveState) needs { marrow.WorldWrite } {
+    let i: u64 = 0u64
+    while i < st.unmirrored_meta.len() {
+        let mid: u32 = st.unmirrored_meta[i]
+        let ok: bool = match st.meta_cache.index.lookup(mid) {
+            .Some(idx) => marrow.WorldWrite.component_intern(mid, st.meta_cache.entries[idx].bytes.view_of()),
+            .None => false,
+        }
+        if ok {
+            let _: Option<u32> = swap_remove_copy<u32>(mut st.unmirrored_meta, i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+priv fn hk_collect_meta_one(
+    mid: u32,
+    cache: FdMetaCache,
+    mut seen: Set<u32>,
+    mut out: Vec<FdMetaEntry>,
+) needs { marrow.WorldRead } {
+    if mid == 0u32 || mid == FD_META_INVALID || seen.contains(mid) {
+        return
+    }
+    let _: bool = seen.insert(mid)
+    let raw_opt: Option<Vec<u8>> = match hk_read_host_mcp1(mid) {
+        .Some(r) => .Some(move r),
+        .None => FdMetaCache.clone_bytes(cache, mid),
+    }
+    if raw_opt is .Some(raw) {
+        let h: u64 = std.hash.xxh64(raw.view_of(), 0u64)
+        out.push(FdMetaEntry { meta_id: mid, hash: h, bytes: move raw })
+    }
+}
+
+priv fn hk_collect_world_metas(w: FdWorld, cache: FdMetaCache) -> Vec<FdMetaEntry> needs { marrow.WorldRead } {
+    let seen: Set<u32> = Set.new<u32>()
+    let out: Vec<FdMetaEntry> = Vec.new<FdMetaEntry>()
+    let i: u64 = 0u64
+    while i < w.stoves.len() {
+        let k: u64 = 0u64
+        while k < STOVE_SLOTS {
+            hk_collect_meta_one(w.stoves[i].slots[k].meta_id, cache, mut seen, mut out)
+            k += 1u64
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.pots.len() {
+        let k: u64 = 0u64
+        while k < POT_TOTAL_SLOTS {
+            hk_collect_meta_one(w.pots[i].slots[k].meta_id, cache, mut seen, mut out)
+            k += 1u64
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.skillets.len() {
+        hk_collect_meta_one(w.skillets[i].stored.meta_id, cache, mut seen, mut out)
+        hk_collect_meta_one(w.skillets[i].skillet_meta_id, cache, mut seen, mut out)
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.boards.len() {
+        hk_collect_meta_one(w.boards[i].stored.meta_id, cache, mut seen, mut out)
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.containers.len() {
+        let k: u64 = 0u64
+        while k < C27_SLOTS {
+            hk_collect_meta_one(w.containers[i].slots[k].meta_id, cache, mut seen, mut out)
+            k += 1u64
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.pot_meals.len() {
+        hk_collect_meta_one(w.pot_meals[i].meta_id, cache, mut seen, mut out)
+        hk_collect_meta_one(w.pot_meals[i].meal.meta_id, cache, mut seen, mut out)
+        i += 1u64
+    }
+    out
+}
+
+priv fn hk_collect_drop_metas(drops: [(PosKey, FdStack)], cache: FdMetaCache) -> Vec<FdMetaEntry> needs { marrow.WorldRead } {
+    let seen: Set<u32> = Set.new<u32>()
+    let out: Vec<FdMetaEntry> = Vec.new<FdMetaEntry>()
+    let i: u64 = 0u64
+    while i < drops.len() {
+        let (_, s) = drops[i]
+        hk_collect_meta_one(s.meta_id, cache, mut seen, mut out)
+        i += 1u64
+    }
+    out
+}
+
+// Re-interns saved canonical `MCP1` patches under deterministic Blood-range `meta_id`s so rotated
+// post-reload JVM-range IDs never alias or corrupt stored item components.
+priv fn hk_restore_meta_entries(mut st: FdLiveState, metas: [FdMetaEntry]) -> Map<u32, u32> needs { marrow.WorldWrite } {
+    let remap: Map<u32, u32> = Map.new<u32, u32>()
+    let i: u64 = 0u64
+    while i < metas.len() {
+        let old_id: u32 = metas[i].meta_id
+        let raw: [u8] = metas[i].bytes.view_of()
+        if old_id != 0u32 && old_id != FD_META_INVALID && is_persistable_mcp1(raw) {
+            let h: u64 = std.hash.xxh64(raw, 0u64)
+            let new_id: u32 = FdMetaCache.alloc_blood_id(st.meta_cache, old_id, raw, h)
+            if new_id != 0u32 {
+                let already: bool = FdMetaCache.contains(st.meta_cache, new_id)
+                if already || FdMetaCache.put(mut st.meta_cache, new_id, raw) {
+                    if !already {
+                        if !marrow.WorldWrite.component_intern(new_id, raw) {
+                            hk_mark_unmirrored(mut st, new_id)
+                        }
+                    }
+                    if new_id != old_id {
+                        remap.insert(old_id, new_id)
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    remap
+}
 priv fn hk_queue_pending_drop(mut st: FdLiveState, pos: PosKey, stack: FdStack) {
     if FdStack.is_empty(stack) || FdStack.is_opaque(stack) {
         return
@@ -271,6 +473,10 @@ priv fn hk_drop_at(mut st: FdLiveState, pos: PosKey, stack: FdStack, dy: f64) ne
     if FdStack.is_empty(stack) || FdStack.is_opaque(stack) {
         return
     }
+    if !hk_ensure_meta_live(mut st, stack.meta_id) {
+        hk_queue_pending_drop(mut st, pos, stack)
+        return
+    }
     let wp: marrow.Vec3d = marrow.Vec3d {
         x: pos.x.to_f64() + 0.5
         y: pos.y.to_f64() + dy
@@ -293,16 +499,20 @@ priv fn hk_flush_pending_drops(mut st: FdLiveState) needs { marrow.WorldWrite } 
     while i < list.len() {
         let (pos, stack) = list[i]
         if !FdStack.is_empty(stack) && !FdStack.is_opaque(stack) {
-            let wp: marrow.Vec3d = marrow.Vec3d {
-                x: pos.x.to_f64() + 0.5
-                y: pos.y.to_f64() + 0.5
-                z: pos.z.to_f64() + 0.5
-            }
-            let eid: ai.EntityId = marrow.WorldWrite.drop_item(pos.dim, wp, stack_to_drop_resource(stack))
-            if eid.bits == 0u64 {
+            if !hk_ensure_meta_live(mut st, stack.meta_id) {
                 hk_queue_pending_drop(mut st, pos, stack)
             } else {
-                any_dropped = true
+                let wp: marrow.Vec3d = marrow.Vec3d {
+                    x: pos.x.to_f64() + 0.5
+                    y: pos.y.to_f64() + 0.5
+                    z: pos.z.to_f64() + 0.5
+                }
+                let eid: ai.EntityId = marrow.WorldWrite.drop_item(pos.dim, wp, stack_to_drop_resource(stack))
+                if eid.bits == 0u64 {
+                    hk_queue_pending_drop(mut st, pos, stack)
+                } else {
+                    any_dropped = true
+                }
             }
         }
         i += 1u64
@@ -345,6 +555,10 @@ priv fn hk_consume_held(pid: u32, slot: u16, expected_hash: u64, count: i32, is_
 
 priv fn hk_give_or_drop(mut st: FdLiveState, pid: u32, fallback_pos: PosKey, stack: FdStack) needs { marrow.WorldRead, marrow.WorldWrite } {
     if FdStack.is_empty(stack) || FdStack.is_opaque(stack) {
+        return
+    }
+    if !hk_ensure_meta_live(mut st, stack.meta_id) {
+        hk_queue_pending_drop(mut st, fallback_pos, stack)
         return
     }
     let rem: i32 = stack.count
@@ -417,6 +631,9 @@ priv fn hk_sync_pinv_from_host(mut st: FdLiveState, pid: u32, force: bool) needs
     let i: u64 = 0u64
     while i < PLAYER_INV_SLOTS {
         let host_s: FdStack = stack_from_handle(marrow.WorldRead.player_slot_get(pid, i.to_u16()))
+        if !FdStack.is_empty(host_s) && !FdStack.is_opaque(host_s) && host_s.meta_id != 0u32 {
+            hk_cache_meta_from_host(mut st, host_s.meta_id)
+        }
         if !FdStack.is_empty(host_s)
             && host_s.meta_id == 0u32
             && st.cat.max_stack_by_hash.len() < 4096u64
@@ -444,6 +661,9 @@ priv fn hk_sync_pinv_from_host(mut st: FdLiveState, pid: u32, force: bool) needs
 
 priv fn hk_write_pinv_slot(mut st: FdLiveState, pid: u32, idx: u64, val: FdStack) -> bool needs { marrow.WorldWrite } {
     if pid == 0u32 || idx >= PLAYER_INV_SLOTS || FdStack.is_opaque(val) {
+        return false
+    }
+    if !FdStack.is_empty(val) && !hk_ensure_meta_live(mut st, val.meta_id) {
         return false
     }
     if marrow.WorldWrite.set_player_slot(pid, idx.to_u16(), stack_to_handle(val)) {
@@ -1067,22 +1287,24 @@ priv fn hk_dispatch_client_c2s(mut st: FdLiveState, pkt: FdC2s) needs { marrow.N
     }
 }
 
-priv fn hk_save_world_now(mut st: FdLiveState) -> bool needs { marrow.Core, marrow.Save } {
+priv fn hk_save_world_now(mut st: FdLiveState) -> bool needs { marrow.Core, marrow.WorldRead, marrow.Save } {
     if st.load_failed {
         marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: skipping save because last world load failed")
         return false
     }
-    let blob: Vec<u8> = encode_world_save(st.world)
+    let metas: Vec<FdMetaEntry> = hk_collect_world_metas(st.world, st.meta_cache)
+    let blob: Vec<u8> = encode_world_save_with_meta(st.world, metas.view_of())
     if marrow.Save.save_blob(FD_SAVE_KEY_WORLD, blob.view_of()) {
         st.dirty = false
         true
     } else {
+        marrow.Save.mark_dirty()
         marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: save_blob failed (${blob.len()} B)")
         false
     }
 }
 
-priv fn hk_save_pending_drops_now(mut st: FdLiveState) -> bool needs { marrow.Core, marrow.Save } {
+priv fn hk_save_pending_drops_now(mut st: FdLiveState) -> bool needs { marrow.Core, marrow.WorldRead, marrow.Save } {
     if st.pending_drops_load_failed {
         marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: skipping pending-drops save because last load failed")
         return false
@@ -1091,18 +1313,20 @@ priv fn hk_save_pending_drops_now(mut st: FdLiveState) -> bool needs { marrow.Co
         st.pending_drops_dirty = false
         return true
     }
-    let blob: Vec<u8> = encode_pending_drops(st.pending_drops.view_of())
+    let metas: Vec<FdMetaEntry> = hk_collect_drop_metas(st.pending_drops.view_of(), st.meta_cache)
+    let blob: Vec<u8> = encode_pending_drops_with_meta(st.pending_drops.view_of(), metas.view_of())
     if marrow.Save.save_blob(FD_SAVE_KEY_PENDING_DROPS, blob.view_of()) {
         st.pending_drops_dirty = false
         st.pending_drops_on_disk = !st.pending_drops.is_empty()
         true
     } else {
+        marrow.Save.mark_dirty()
         marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: pending-drops save_blob failed (${blob.len()} B)")
         false
     }
 }
 
-priv fn hk_load_pending_drops_now(mut st: FdLiveState) needs { marrow.Core, marrow.Save } {
+priv fn hk_load_pending_drops_now(mut st: FdLiveState) needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
     st.pending_drops.clear()
     st.pending_drops_dirty = false
     st.pending_drops_on_disk = false
@@ -1130,10 +1354,20 @@ priv fn hk_load_pending_drops_now(mut st: FdLiveState) needs { marrow.Core, marr
         marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: pending-drops read mismatch (${got} vs ${len_rc})")
         return
     }
-    match decode_pending_drops(buf.view_of()) {
-        .Some(list) => {
-            st.pending_drops_on_disk = !list.is_empty()
-            st.pending_drops = move list
+    match decode_pending_drops_with_meta(buf.view_of()) {
+        .Some((list, metas)) => {
+            let dlist: Vec<(PosKey, FdStack)> = move list
+            let remap: Map<u32, u32> = hk_restore_meta_entries(mut st, metas.view_of())
+            if !remap.is_empty() {
+                let di: u64 = 0u64
+                while di < dlist.len() {
+                    let (dp, ds) = dlist[di]
+                    dlist[di] = (dp, remap_stack_meta(ds, remap))
+                    di += 1u64
+                }
+            }
+            st.pending_drops_on_disk = !dlist.is_empty()
+            st.pending_drops = move dlist
         }
         .None => {
             st.pending_drops_load_failed = true
@@ -1197,8 +1431,14 @@ priv fn hk_tick_basket_suction(mut st: FdLiveState, ci: u64) needs { marrow.Worl
                 if !FdStack.is_empty(stack) && !FdStack.is_opaque(stack) {
                     let fit: i32 = count_fit_in_slots(c.slots, st.cat, stack)
                     if fit > 0i32 {
+                        if stack.meta_id != 0u32 {
+                            hk_cache_meta_from_host(mut st, stack.meta_id)
+                        }
                         let taken: FdStack = stack_from_handle(marrow.WorldWrite.entity_item_take(eid, fit.to_u32()))
                         if !FdStack.is_empty(taken) {
+                            if !FdStack.is_opaque(taken) && taken.meta_id != 0u32 {
+                                hk_cache_meta_from_host(mut st, taken.meta_id)
+                            }
                             let rem: i32 = insert_into_slots(mut c.slots, st.cat, taken)
                             if rem > 0i32 {
                                 hk_drop_at(mut st, c.pos, FdStack.new(taken.item_hash, rem, taken.meta_id), 0.5)
@@ -1296,7 +1536,12 @@ priv fn hk_remove_at_pos(mut st: FdLiveState, pos: PosKey, is_creative: bool, dr
                     // Preserve stored meal inside the dropped Cooking Pot via MCP1 (no free-bowl dupe).
                     let saved_in_pot: bool = false
                     if encode_pot_meal_mcp1(meal, p.meal_container) is .Some((mid, payload)) {
-                        if marrow.WorldWrite.component_intern(mid, payload.view_of()) {
+                        let interned: bool = marrow.WorldWrite.component_intern(mid, payload.view_of())
+                        let cached: bool = FdMetaCache.put(mut st.meta_cache, mid, payload.view_of())
+                        if interned || cached {
+                            if !interned {
+                                hk_mark_unmirrored(mut st, mid)
+                            }
                             FdWorld.put_pot_meal(mut st.world, PotMealEntry { meta_id: mid, meal, container_hash: p.meal_container })
                             marrow.Core.suppress_vanilla_drops()
                             hk_drop_at(mut st, pos, FdStack.new(fd_hash("cooking_pot"), 1i32, mid), 0.5)
@@ -1440,6 +1685,10 @@ pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
         } else {
             hsi += 1u64
         }
+    }
+
+    if !sl[0u64].unmirrored_meta.is_empty() {
+        hk_flush_unmirrored_meta(mut sl[0u64])
     }
 
     // 1. Drain queued local C2S actions through the exact server validator.
@@ -1725,6 +1974,9 @@ pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
         let fa: u32 = hk_player_enchant_level(pid, slot, mc_hash("fire_aspect"))
         let fa8: u8 = if fa > 255u32 { 255u8 } else { fa.to_u8() }
         let sk_mid: u32 = if ev.meta_id == FD_META_INVALID { 0u32 } else { ev.meta_id }
+        if sk_mid != 0u32 {
+            hk_cache_meta_from_host(mut sl[0u64], sk_mid)
+        }
         let sk: SkilletState = SkilletState.new(pos, facing, sk_mid, fa8)
         sk.heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
         let below: str = hk_block_state_name_at(pos.dim, pos.x, pos.y - 1i32, pos.z)
@@ -1907,6 +2159,9 @@ pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWr
         if hs.item_hash == held_h { hs } else { FdStack.new(held_h, 1i32, ev.meta_id) }
     } else {
         FdStack.empty()
+    }
+    if !FdStack.is_empty(held_stack) && !FdStack.is_opaque(held_stack) && held_stack.meta_id != 0u32 {
+        hk_cache_meta_from_host(mut sl[0u64], held_stack.meta_id)
     }
     let sn: str = hk_block_state_name_at(pos.dim, pos.x, pos.y, pos.z)
     let facing: u8 = facing_from_state_name(sn, 2u8)
@@ -2836,6 +3091,8 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
     sl[0u64].c2s_this_tick = 0u32
     sl[0u64].biome_buckets.clear()
     sl[0u64].held_skillets.clear()
+    FdMetaCache.clear(mut sl[0u64].meta_cache)
+    sl[0u64].unmirrored_meta.clear()
     hk_load_pending_drops_now(mut sl[0u64])
     sl[0u64].cfg = load_fd_config()
     ft_apply_vanilla_item_defaults(sl[0u64].cfg)
@@ -2874,9 +3131,12 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
         marrow.Core.log(marrow.LogLevel.Error, "farmersdelight: world save read mismatch (${got} vs ${len_rc})")
         return
     }
-    match decode_world_save(buf.view_of()) {
-        .Some(w) => {
-            sl[0u64].world = move w
+    match decode_world_save_with_meta(buf.view_of()) {
+        .Some((w, metas)) => {
+            let nw: FdWorld = move w
+            let remap: Map<u32, u32> = hk_restore_meta_entries(mut sl[0u64], metas.view_of())
+            remap_world_meta_ids(mut nw, remap)
+            sl[0u64].world = move nw
             sl[0u64].load_failed = false
             sl[0u64].dirty = false
             hk_register_all_ports(sl[0u64].world)
@@ -2885,7 +3145,12 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
             while pmi < sl[0u64].world.pot_meals.len() {
                 let pm: PotMealEntry = sl[0u64].world.pot_meals[pmi]
                 if encode_pot_meal_mcp1(pm.meal, pm.container_hash) is .Some((mid, payload)) {
-                    let _: bool = marrow.WorldWrite.component_intern(mid, payload.view_of())
+                    if !FdMetaCache.contains(sl[0u64].meta_cache, mid) {
+                        let _: bool = FdMetaCache.put(mut sl[0u64].meta_cache, mid, payload.view_of())
+                        if !marrow.WorldWrite.component_intern(mid, payload.view_of()) {
+                            hk_mark_unmirrored(mut sl[0u64], mid)
+                        }
+                    }
                 }
                 pmi += 1u64
             }
@@ -2905,7 +3170,7 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
 }
 
 /// World save hook (`HOOK_WORLD_SAVE`).
-pub fn on_world_save() needs { marrow.Core, marrow.Save } {
+pub fn on_world_save() needs { marrow.Core, marrow.WorldRead, marrow.Save } {
     let .Some(lease) = hk_claim() else { return }
     defer hk_release(move lease)
     let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)

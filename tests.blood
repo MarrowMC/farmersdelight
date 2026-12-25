@@ -1443,3 +1443,192 @@ test "simhost_basket_opaque_slot_and_fault_conservation" {
     }
     marrow.sim_close(move sim)
 }
+
+priv fn t_make_mcp1_name(label: str) -> Vec<u8> {
+    let p: component.ComponentPatch = component.ComponentPatch.new()
+    component.ComponentPatch.set_key(mut p, component.KEY_CUSTOM_NAME, label)
+    component.encode_patch(p)
+}
+
+priv fn t_wrap_save_v1(magic: u32, payload: [u8]) -> Vec<u8> {
+    let csum: u64 = prim.id_hash_full(payload)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(SAVE_HEADER_BYTES + payload.len())
+    out.push_u32_le(magic)
+    out.push_u32_le(1u32)
+    out.push_u32_le(payload.len().to_u32())
+    out.push_u32_le(0u32)
+    out.push_u64_le(csum)
+    out.push_bytes(payload)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "save_v2_mcp1_roundtrip_and_v1_compat" {
+    let pa: Vec<u8> = t_make_mcp1_name("PickAlpha")
+    let pb: Vec<u8> = t_make_mcp1_name("PickBeta")
+    let ha: u64 = std.hash.xxh64(pa.view_of(), 0u64)
+    let hb: u64 = std.hash.xxh64(pb.view_of(), 0u64)
+
+    let w: FdWorld = FdWorld.new()
+    let cab: Container27State = Container27State.new(pos_key(0i32, 1i32, 64i32, 2i32), C27_CABINET, 2u8, fd_hash("cherry_cabinet"))
+    cab.slots[0u64] = FdStack.new(mc_hash("diamond_pickaxe"), 1i32, 1u32)
+    w.containers.push(cab)
+    let metas: Vec<FdMetaEntry> = Vec.new<FdMetaEntry>()
+    metas.push(FdMetaEntry { meta_id: 1u32, hash: ha, bytes: pa.clone() })
+    metas.push(FdMetaEntry { meta_id: 2u32, hash: hb, bytes: pb.clone() })
+
+    let raw: Vec<u8> = encode_world_save_with_meta(w, metas.view_of())
+    let .Some((rw, rm)) = decode_world_save_with_meta(raw.view_of()) else { assert false; return }
+    assert rw.containers.len() == 1u64 && rw.containers[0u64].slots[0u64].meta_id == 1u32
+    assert rm.len() == 2u64
+    assert rm[0u64].meta_id == 1u32 && std.bytes.eq(rm[0u64].bytes.view_of(), pa.view_of())
+    assert rm[1u64].meta_id == 2u32 && std.bytes.eq(rm[1u64].bytes.view_of(), pb.view_of())
+
+    // Legacy FDSV v1 (strip trailing 4-byte n_meta=0 from an empty-meta v2 payload).
+    let v2_empty: Vec<u8> = encode_world_save(w)
+    let v1_payload: [u8] = v2_empty.view_of()[SAVE_HEADER_BYTES..(v2_empty.len() - 4u64)]
+    let v1_blob: Vec<u8> = t_wrap_save_v1(SAVE_MAGIC, v1_payload)
+    let .Some((w1, m1)) = decode_world_save_with_meta(v1_blob.view_of()) else { assert false; return }
+    assert w1.containers.len() == 1u64 && m1.is_empty()
+
+    // Duplicate meta_id in v2 meta table must fail closed.
+    let dup_metas: Vec<FdMetaEntry> = Vec.new<FdMetaEntry>()
+    dup_metas.push(FdMetaEntry { meta_id: 1u32, hash: ha, bytes: pa.clone() })
+    dup_metas.push(FdMetaEntry { meta_id: 1u32, hash: hb, bytes: pb.clone() })
+    let dup_raw: Vec<u8> = encode_world_save_with_meta(w, dup_metas.view_of())
+    assert decode_world_save_with_meta(dup_raw.view_of()) is .None
+
+    // FDDP v2 round-trip and legacy FDDP v1 compatibility.
+    let drops: [(PosKey, FdStack); 1] = [
+        (pos_key(0i32, 0i32, 64i32, 0i32), FdStack.new(mc_hash("diamond_pickaxe"), 1i32, 2u32)),
+    ]
+    let d_raw: Vec<u8> = encode_pending_drops_with_meta(drops, metas.view_of())
+    let .Some((rd, rdm)) = decode_pending_drops_with_meta(d_raw.view_of()) else { assert false; return }
+    assert rd.len() == 1u64 && rd[0u64] == drops[0u64] && rdm.len() == 2u64
+    let dv2_empty: Vec<u8> = encode_pending_drops(drops)
+    let dv1_blob: Vec<u8> = t_wrap_save_v1(DROPS_SAVE_MAGIC, dv2_empty.view_of()[SAVE_HEADER_BYTES..(dv2_empty.len() - 4u64)])
+    let .Some((rd1, rdm1)) = decode_pending_drops_with_meta(dv1_blob.view_of()) else { assert false; return }
+    assert rd1.len() == 1u64 && rdm1.is_empty()
+
+    // Non-canonical MCP1 bytes inside a re-checksummed FDDP v2 blob must fail closed.
+    let bad_p: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    bad_p.push_u32_le(0u32)
+    bad_p.push_u32_le(1u32)
+    bad_p.push_u32_le(5u32)
+    bad_p.push_u32_le(16u32)
+    let junk: [u8; 16] = [0x42u8; 16]
+    bad_p.push_bytes(junk)
+    let bpv: [u8] = bad_p.view_of()
+    let bad_b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(SAVE_HEADER_BYTES + bpv.len())
+    bad_b.push_u32_le(DROPS_SAVE_MAGIC)
+    bad_b.push_u32_le(DROPS_SAVE_VERSION)
+    bad_b.push_u32_le(bpv.len().to_u32())
+    bad_b.push_u32_le(0u32)
+    bad_b.push_u64_le(prim.id_hash_full(bpv))
+    bad_b.push_bytes(bpv)
+    let bad_vec: Vec<u8> = std.bytes.Bytes.into_vec(move bad_b)
+    assert decode_pending_drops_with_meta(bad_vec.view_of()) is .None
+}
+
+test "simhost_reload_preserves_mcp1_across_rotated_jvm_meta_ids" {
+    let sim = marrow.sim_new()
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 1.0 })
+    let pa: Vec<u8> = t_make_mcp1_name("DamagedPick")
+    let pb: Vec<u8> = t_make_mcp1_name("EnchantedPick")
+    let pc: Vec<u8> = t_make_mcp1_name("FireSkillet")
+    let want_a: u32 = component.blood_meta_id_from_hash(std.hash.xxh64(pa.view_of(), 0u64))
+    let want_b: u32 = component.blood_meta_id_from_hash(std.hash.xxh64(pb.view_of(), 0u64))
+    let want_c: u32 = component.blood_meta_id_from_hash(std.hash.xxh64(pc.view_of(), 0u64))
+    let h_pick: u64 = mc_hash("diamond_pickaxe")
+    let cpos: PosKey = pos_key(0i32, 0i32, 64i32, 2i32)
+    let spos: PosKey = pos_key(0i32, 1i32, 64i32, 2i32)
+
+    marrow.sim_set_component_bytes(sim, 1u32, 0u64, pa.view_of())
+    marrow.sim_set_component_bytes(sim, 2u32, 0u64, pb.view_of())
+    marrow.sim_set_component_bytes(sim, 3u32, 0u64, pc.view_of())
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        on_server_tick()
+
+        let .Some(l1) = hk_claim() else { assert false; return }
+        let sl1: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut l1.value.inner)
+        let cab: Container27State = Container27State.new(cpos, C27_CABINET, 2u8, fd_hash("cherry_cabinet"))
+        cab.slots[0u64] = FdStack.new(h_pick, 1i32, 1u32)
+        sl1[0u64].world.containers.push(cab)
+        sl1[0u64].world.skillets.push(SkilletState.new(spos, 2u8, 3u32, 1u8))
+        sl1[0u64].dirty = true
+        hk_queue_pending_drop(mut sl1[0u64], cpos, FdStack.new(h_pick, 1i32, 2u32))
+        hk_release(move l1)
+
+        on_world_save()
+
+        // Simulate host reload clearing interned components and rotating JVM meta_ids (1 <-> 2).
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.interned_components.clear()
+            st.dropped_items.clear()
+        })
+        marrow.sim_set_component_bytes(sim, 1u32, 0u64, pb.view_of())
+        marrow.sim_set_component_bytes(sim, 2u32, 0u64, pa.view_of())
+
+        // Fault component_intern during on_world_load: IDs remap, stay queued as unmirrored,
+        // and refuse to emit stale/uninterned drops or player slot writes until re-intern succeeds.
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig {
+            mask: marrow.SIM_FAULT_COMPONENT_INTERN
+            skip: 0u16
+            count: marrow.SIM_FAULT_COUNT_ALL
+        })
+        on_world_load()
+        on_server_tick()
+        let dropped_while_faulted: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+            st.dropped_items.len()
+        })
+        assert dropped_while_faulted == 0u64
+
+        let .Some(l2) = hk_claim() else { assert false; return }
+        let sl2: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut l2.value.inner)
+        assert sl2[0u64].world.containers[0u64].slots[0u64].meta_id == want_a
+        assert sl2[0u64].world.skillets[0u64].skillet_meta_id == want_c
+        assert sl2[0u64].pending_drops.len() == 1u64 && sl2[0u64].pending_drops[0u64].1.meta_id == want_b
+        assert !hk_write_pinv_slot(mut sl2[0u64], 1u32, 0u64, FdStack.new(h_pick, 1i32, want_a))
+        hk_release(move l2)
+
+        // Clear fault: next server tick re-interns all three patches and flushes the pending drop.
+        marrow.sim_clear_faults(sim)
+        on_server_tick()
+        let ok_intern: bool = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| -> bool {
+            let a_ok: bool = match st.interned_components.lookup(want_a) {
+                .Some(b) => std.bytes.eq(b.view_of(), pa.view_of()),
+                .None => false,
+            }
+            let b_ok: bool = match st.interned_components.lookup(want_b) {
+                .Some(b) => std.bytes.eq(b.view_of(), pb.view_of()),
+                .None => false,
+            }
+            let c_ok: bool = match st.interned_components.lookup(want_c) {
+                .Some(b) => std.bytes.eq(b.view_of(), pc.view_of()),
+                .None => false,
+            }
+            a_ok && b_ok && c_ok && st.dropped_items.len() == 1u64
+        })
+        assert ok_intern
+
+        // Second save (dirty) + reload preserves the Blood-range IDs and exact MCP1 bytes.
+        let .Some(l3) = hk_claim() else { assert false; return }
+        let sl3: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut l3.value.inner)
+        sl3[0u64].dirty = true
+        hk_release(move l3)
+        on_world_save()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.interned_components.clear()
+        })
+        on_world_load()
+        let ok_rt2: bool = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| -> bool {
+            st.interned_components.contains(want_a) && st.interned_components.contains(want_c)
+        })
+        assert ok_rt2
+
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}

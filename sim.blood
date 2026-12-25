@@ -30,16 +30,24 @@ pub const MAX_GUI_REACH_SQ: f64 = 64.0
 pub const MAX_SAVED_PER_KIND: u32 = 16384u32
 /// Save blob magic (`"FDSV"` little-endian).
 pub const SAVE_MAGIC: u32 = 0x5653_4446u32
-/// Save blob format version.
-pub const SAVE_VERSION: u32 = 1u32
+/// Legacy save blob format version without embedded `MCP1` component patches.
+pub const SAVE_VERSION_V1: u32 = 1u32
+/// Current save blob format version (embeds canonical `MCP1` component patches).
+pub const SAVE_VERSION: u32 = 2u32
 /// Save blob header byte size.
 pub const SAVE_HEADER_BYTES: u64 = 24u64
 /// Maximum queued deferred world drops retained when `WorldWrite.drop_item` fails.
 pub const MAX_PENDING_DROPS: u64 = 4096u64
 /// Deferred world-drop save blob magic (`"FDDP"` little-endian).
 pub const DROPS_SAVE_MAGIC: u32 = 0x5044_4446u32
-/// Deferred world-drop save blob format version.
-pub const DROPS_SAVE_VERSION: u32 = 1u32
+/// Legacy deferred world-drop save blob format version without embedded `MCP1` patches.
+pub const DROPS_SAVE_VERSION_V1: u32 = 1u32
+/// Current deferred world-drop save blob format version (embeds canonical `MCP1` patches).
+pub const DROPS_SAVE_VERSION: u32 = 2u32
+/// Maximum distinct canonical `MCP1` patches cached or embedded in one save blob.
+pub const MAX_SAVED_META_ENTRIES: u64 = 4096u64
+/// Maximum total canonical `MCP1` payload bytes cached or embedded in one save blob (4 MiB).
+pub const MAX_SAVED_META_BYTES: u64 = 4_194_304u64
 /// Network packet magic (`"FD"`).
 pub const NET_MAGIC: u16 = 0x4446u16
 /// Network packet protocol version.
@@ -1603,8 +1611,281 @@ priv fn sv_get_u8(src: [u8], mut at: u64) -> Option<u8> {
     .Some(v)
 }
 
-/// Encodes `FdWorld` into a checksummed `FDSV` v1 binary blob (never stores UI state).
+/// Persisted or cached canonical `MCP1` patch bound to a live `meta_id`.
+pub struct FdMetaEntry {
+    /// Session or Blood-range `meta_id` (`1..=0xFFFF_FFFE`).
+    pub meta_id: u32
+    /// `XXH64(bytes, 0)` used for fast exact-content matching and deterministic Blood-range IDs.
+    pub hash: u64
+    /// Canonical non-empty `MCP1` patch bytes (`<= CMD_COMPONENT_INTERN_MAX_BYTES`).
+    pub bytes: Vec<u8>
+}
+
+/// Bounded per-world cache of canonical `MCP1` patches keyed by live `meta_id`.
+/// Cleared on every `on_world_load` so rotated JVM-range `meta_id`s never leak across sessions.
+pub struct FdMetaCache {
+    /// Stored canonical `MCP1` entries.
+    pub entries: Vec<FdMetaEntry>
+    /// Lookup from `meta_id` to index in `entries`.
+    pub index: Map<u32, u64>
+    /// Sum of `bytes.len()` across `entries`.
+    pub total_bytes: u64
+}
+
+/// Returns `true` when `raw` is a valid, non-empty canonical `MCP1` patch fit for `component_intern`.
+pub fn is_persistable_mcp1(raw: [u8]) -> bool {
+    raw.len() > component.PATCH_HEADER_BYTES
+        && raw.len() <= marrow.CMD_COMPONENT_INTERN_MAX_BYTES
+        && !component.is_empty_canonical_patch(raw)
+        && component.is_valid_canonical_patch(raw)
+}
+
+/// Returns `true` when `meta_id` falls in the mod-owned Blood range (`0x8000_0000..=0xFFFF_FFFE`).
+@budget(max_heap_allocs: 0)
+pub fn is_blood_meta_id(meta_id: u32) -> bool {
+    meta_id >= component.BLOOD_META_ID_MIN && meta_id <= component.BLOOD_META_ID_MAX
+}
+
+priv fn copy_u8_vec(raw: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(raw.len())
+    let i: u64 = 0u64
+    while i < raw.len() {
+        out.push(raw[i])
+        i += 1u64
+    }
+    out
+}
+
+/// Creates an empty `FdMetaCache`.
+pub fn FdMetaCache.new() -> FdMetaCache {
+    FdMetaCache {
+        entries: Vec.new<FdMetaEntry>()
+        index: Map.new<u32, u64>()
+        total_bytes: 0u64
+    }
+}
+
+/// Removes all cached `MCP1` entries.
+pub fn FdMetaCache.clear(mut c: FdMetaCache) {
+    c.entries.clear()
+    c.index.clear()
+    c.total_bytes = 0u64
+}
+
+/// Returns `true` when `meta_id` is currently cached.
+@budget(max_heap_allocs: 0)
+pub fn FdMetaCache.contains(c: FdMetaCache, meta_id: u32) -> bool {
+    c.index.contains(meta_id)
+}
+
+/// Inserts `(meta_id, raw)` when valid and within cache bounds (idempotent on identical bytes).
+pub fn FdMetaCache.put(mut c: FdMetaCache, meta_id: u32, raw: [u8]) -> bool {
+    if meta_id == 0u32 || meta_id == FD_META_INVALID || !is_persistable_mcp1(raw) {
+        return false
+    }
+    if c.index.lookup(meta_id) is .Some(idx) {
+        return std.bytes.eq(c.entries[idx].bytes.view_of(), raw)
+    }
+    if c.entries.len() >= MAX_SAVED_META_ENTRIES || raw.len() > MAX_SAVED_META_BYTES - c.total_bytes {
+        return false
+    }
+    let h: u64 = std.hash.xxh64(raw, 0u64)
+    let idx: u64 = c.entries.len()
+    let copied: Vec<u8> = copy_u8_vec(raw)
+    c.total_bytes += copied.len()
+    c.entries.push(FdMetaEntry { meta_id, hash: h, bytes: move copied })
+    c.index.insert(meta_id, idx)
+    true
+}
+
+/// Finds an already-cached Blood-range `meta_id` whose canonical `MCP1` bytes equal `raw`.
+@budget(max_heap_allocs: 0)
+pub fn FdMetaCache.find_blood_by_bytes(c: FdMetaCache, raw: [u8], hash: u64) -> Option<u32> {
+    let i: u64 = 0u64
+    while i < c.entries.len() {
+        let mid: u32 = c.entries[i].meta_id
+        if is_blood_meta_id(mid) && c.entries[i].hash == hash && std.bytes.eq(c.entries[i].bytes.view_of(), raw) {
+            return .Some(mid)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Chooses a deterministic, collision-free Blood-range `meta_id` for `raw` against `c`.
+/// Reuses an existing identical Blood-range entry, preserves `preferred_old_id` when it is an
+/// unused Blood-range ID, or seeds from `component.blood_meta_id_from_hash(hash)` with linear probing.
+@budget(max_heap_allocs: 0)
+pub fn FdMetaCache.alloc_blood_id(c: FdMetaCache, preferred_old_id: u32, raw: [u8], hash: u64) -> u32 {
+    if FdMetaCache.find_blood_by_bytes(c, raw, hash) is .Some(existing) {
+        return existing
+    }
+    if is_blood_meta_id(preferred_old_id) && !c.index.contains(preferred_old_id) {
+        return preferred_old_id
+    }
+    let cand: u32 = component.blood_meta_id_from_hash(hash)
+    let probes: u64 = 0u64
+    while probes <= MAX_SAVED_META_ENTRIES {
+        if !c.index.contains(cand) {
+            return cand
+        }
+        cand = if cand >= component.BLOOD_META_ID_MAX { component.BLOOD_META_ID_MIN } else { cand + 1u32 }
+        probes += 1u64
+    }
+    0u32
+}
+
+/// Clones the cached `MCP1` bytes for `meta_id`, if present.
+pub fn FdMetaCache.clone_bytes(c: FdMetaCache, meta_id: u32) -> Option<Vec<u8>> {
+    let .Some(idx) = c.index.lookup(meta_id) else {
+        return .None
+    }
+    .Some(copy_u8_vec(c.entries[idx].bytes.view_of()))
+}
+
+/// Remaps one `meta_id` through `remap`, leaving `0`, `FD_META_INVALID`, and unmapped IDs unchanged.
+@budget(max_heap_allocs: 0)
+pub fn remap_meta_id(mid: u32, remap: Map<u32, u32>) -> u32 {
+    if mid == 0u32 || mid == FD_META_INVALID {
+        return mid
+    }
+    remap.lookup(mid) ?? mid
+}
+
+/// Remaps `s.meta_id` through `remap` when `s` is non-empty and non-opaque.
+@budget(max_heap_allocs: 0)
+pub fn remap_stack_meta(s: FdStack, remap: Map<u32, u32>) -> FdStack {
+    if FdStack.is_empty(s) || FdStack.is_opaque(s) || s.meta_id == 0u32 {
+        return s
+    }
+    FdStack { item_hash: s.item_hash, count: s.count, meta_id: remap_meta_id(s.meta_id, remap) }
+}
+
+/// Remaps every stored item and block `meta_id` in `w` after re-interning saved `MCP1` patches.
+@budget(max_heap_allocs: 0)
+pub fn remap_world_meta_ids(mut w: FdWorld, remap: Map<u32, u32>) {
+    if remap.is_empty() {
+        return
+    }
+    let i: u64 = 0u64
+    while i < w.stoves.len() {
+        let k: u64 = 0u64
+        while k < STOVE_SLOTS {
+            w.stoves[i].slots[k] = remap_stack_meta(w.stoves[i].slots[k], remap)
+            k += 1u64
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.pots.len() {
+        let k: u64 = 0u64
+        while k < POT_TOTAL_SLOTS {
+            w.pots[i].slots[k] = remap_stack_meta(w.pots[i].slots[k], remap)
+            k += 1u64
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.skillets.len() {
+        w.skillets[i].stored = remap_stack_meta(w.skillets[i].stored, remap)
+        w.skillets[i].skillet_meta_id = remap_meta_id(w.skillets[i].skillet_meta_id, remap)
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.boards.len() {
+        w.boards[i].stored = remap_stack_meta(w.boards[i].stored, remap)
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.containers.len() {
+        let k: u64 = 0u64
+        while k < C27_SLOTS {
+            w.containers[i].slots[k] = remap_stack_meta(w.containers[i].slots[k], remap)
+            k += 1u64
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.pot_meals.len() {
+        w.pot_meals[i].meta_id = remap_meta_id(w.pot_meals[i].meta_id, remap)
+        w.pot_meals[i].meal = remap_stack_meta(w.pot_meals[i].meal, remap)
+        i += 1u64
+    }
+}
+
+priv fn sv_put_metas(mut b: std.bytes.Bytes, metas: [FdMetaEntry]) {
+    let valid: u32 = 0u32
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < metas.len() && valid.to_u64() < MAX_SAVED_META_ENTRIES {
+        let mid: u32 = metas[i].meta_id
+        let raw: [u8] = metas[i].bytes.view_of()
+        if mid != 0u32 && mid != FD_META_INVALID && is_persistable_mcp1(raw) && raw.len() <= MAX_SAVED_META_BYTES - total {
+            valid += 1u32
+            total += raw.len()
+        }
+        i += 1u64
+    }
+    b.push_u32_le(valid)
+    let written: u32 = 0u32
+    let wbytes: u64 = 0u64
+    i = 0u64
+    while i < metas.len() && written < valid {
+        let mid: u32 = metas[i].meta_id
+        let raw: [u8] = metas[i].bytes.view_of()
+        if mid != 0u32 && mid != FD_META_INVALID && is_persistable_mcp1(raw) && raw.len() <= MAX_SAVED_META_BYTES - wbytes {
+            b.push_u32_le(mid)
+            b.push_u32_le(raw.len().to_u32())
+            b.push_bytes(raw)
+            written += 1u32
+            wbytes += raw.len()
+        }
+        i += 1u64
+    }
+}
+
+priv fn sv_get_metas(src: [u8], mut at: u64) -> Option<Vec<FdMetaEntry>> {
+    let .Some(count) = sv_get_u32(src, mut at) else { return .None }
+    if count.to_u64() > MAX_SAVED_META_ENTRIES {
+        return .None
+    }
+    let out: Vec<FdMetaEntry> = Vec.with_capacity<FdMetaEntry>(count.to_u64())
+    let seen: Set<u32> = Set.new<u32>()
+    let total: u64 = 0u64
+    let i: u32 = 0u32
+    while i < count {
+        let .Some(mid) = sv_get_u32(src, mut at) else { return .None }
+        let .Some(len_u32) = sv_get_u32(src, mut at) else { return .None }
+        let len: u64 = len_u32.to_u64()
+        if mid == 0u32 || mid == FD_META_INVALID || seen.contains(mid) {
+            return .None
+        }
+        if len > src.len() - at || len > MAX_SAVED_META_BYTES - total {
+            return .None
+        }
+        let raw: [u8] = src[at..(at + len)]
+        if !is_persistable_mcp1(raw) {
+            return .None
+        }
+        at += len
+        total += len
+        let _: bool = seen.insert(mid)
+        let h: u64 = std.hash.xxh64(raw, 0u64)
+        out.push(FdMetaEntry { meta_id: mid, hash: h, bytes: copy_u8_vec(raw) })
+        i += 1u32
+    }
+    .Some(move out)
+}
+
+/// Encodes `FdWorld` into a checksummed `FDSV` v2 binary blob without embedded `MCP1` patches.
 pub fn encode_world_save(w: FdWorld) -> Vec<u8> {
+    let empty: [FdMetaEntry; 0] = []
+    encode_world_save_with_meta(w, empty)
+}
+
+/// Encodes `FdWorld` and its referenced canonical `MCP1` patches into a checksummed `FDSV` v2 blob
+/// (never stores UI state).
+pub fn encode_world_save_with_meta(w: FdWorld, metas: [FdMetaEntry]) -> Vec<u8> {
     let p: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512u64)
 
     p.push_u32_le(w.stoves.len().to_u32())
@@ -1720,6 +2001,8 @@ pub fn encode_world_save(w: FdWorld) -> Vec<u8> {
         i += 1u64
     }
 
+    sv_put_metas(mut p, metas)
+
     let pv: [u8] = p.view_of()
     let csum: u64 = prim.id_hash_full(pv)
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(SAVE_HEADER_BYTES + pv.len())
@@ -1732,12 +2015,21 @@ pub fn encode_world_save(w: FdWorld) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
-/// Decodes and validates an `FDSV` v1 binary blob, returning `.None` on any corruption or truncation.
+/// Decodes and validates an `FDSV` v1/v2 binary blob, returning `.None` on any corruption or truncation.
 pub fn decode_world_save(raw: [u8]) -> Option<FdWorld> {
+    match decode_world_save_with_meta(raw) {
+        .Some((w, _metas)) => .Some(move w),
+        .None => .None,
+    }
+}
+
+/// Decodes and validates an `FDSV` v1/v2 binary blob together with any embedded canonical `MCP1` patches.
+pub fn decode_world_save_with_meta(raw: [u8]) -> Option<(FdWorld, Vec<FdMetaEntry>)> {
     if raw.len() < SAVE_HEADER_BYTES {
         return .None
     }
-    if wire.get_u32_le(raw, 0u64) != SAVE_MAGIC || wire.get_u32_le(raw, 4u64) != SAVE_VERSION {
+    let ver: u32 = wire.get_u32_le(raw, 4u64)
+    if wire.get_u32_le(raw, 0u64) != SAVE_MAGIC || (ver != SAVE_VERSION_V1 && ver != SAVE_VERSION) {
         return .None
     }
     let plen: u64 = wire.get_u32_le(raw, 8u64).to_u64()
@@ -1906,14 +2198,26 @@ pub fn decode_world_save(raw: [u8]) -> Option<FdWorld> {
         i += 1u32
     }
 
+    let metas: Vec<FdMetaEntry> = if ver == SAVE_VERSION {
+        let .Some(ms) = sv_get_metas(src, mut at) else { return .None }
+        move ms
+    } else {
+        Vec.new<FdMetaEntry>()
+    }
     if at != src.len() {
         return .None
     }
-    .Some(move w)
+    .Some((move w, move metas))
 }
 
-/// Encodes queued deferred world drops into a checksummed `FDDP` v1 binary blob.
+/// Encodes queued deferred world drops into a checksummed `FDDP` v2 binary blob without `MCP1` patches.
 pub fn encode_pending_drops(drops: [(PosKey, FdStack)]) -> Vec<u8> {
+    let empty: [FdMetaEntry; 0] = []
+    encode_pending_drops_with_meta(drops, empty)
+}
+
+/// Encodes queued deferred world drops and their referenced canonical `MCP1` patches into `FDDP` v2.
+pub fn encode_pending_drops_with_meta(drops: [(PosKey, FdStack)], metas: [FdMetaEntry]) -> Vec<u8> {
     let valid: u32 = 0u32
     let i: u64 = 0u64
     while i < drops.len() && valid.to_u64() < MAX_PENDING_DROPS {
@@ -1923,7 +2227,7 @@ pub fn encode_pending_drops(drops: [(PosKey, FdStack)]) -> Vec<u8> {
         }
         i += 1u64
     }
-    let p: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4u64 + valid.to_u64() * 32u64)
+    let p: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8u64 + valid.to_u64() * 32u64)
     p.push_u32_le(valid)
     let written: u32 = 0u32
     i = 0u64
@@ -1936,6 +2240,7 @@ pub fn encode_pending_drops(drops: [(PosKey, FdStack)]) -> Vec<u8> {
         }
         i += 1u64
     }
+    sv_put_metas(mut p, metas)
     let pv: [u8] = p.view_of()
     let csum: u64 = prim.id_hash_full(pv)
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(SAVE_HEADER_BYTES + pv.len())
@@ -1948,12 +2253,21 @@ pub fn encode_pending_drops(drops: [(PosKey, FdStack)]) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
-/// Decodes and validates an `FDDP` v1 deferred world-drop blob, returning `.None` on corruption.
+/// Decodes and validates an `FDDP` v1/v2 deferred world-drop blob, returning `.None` on corruption.
 pub fn decode_pending_drops(raw: [u8]) -> Option<Vec<(PosKey, FdStack)>> {
+    match decode_pending_drops_with_meta(raw) {
+        .Some((drops, _metas)) => .Some(move drops),
+        .None => .None,
+    }
+}
+
+/// Decodes and validates an `FDDP` v1/v2 deferred world-drop blob together with embedded `MCP1` patches.
+pub fn decode_pending_drops_with_meta(raw: [u8]) -> Option<(Vec<(PosKey, FdStack)>, Vec<FdMetaEntry>)> {
     if raw.len() < SAVE_HEADER_BYTES {
         return .None
     }
-    if wire.get_u32_le(raw, 0u64) != DROPS_SAVE_MAGIC || wire.get_u32_le(raw, 4u64) != DROPS_SAVE_VERSION {
+    let ver: u32 = wire.get_u32_le(raw, 4u64)
+    if wire.get_u32_le(raw, 0u64) != DROPS_SAVE_MAGIC || (ver != DROPS_SAVE_VERSION_V1 && ver != DROPS_SAVE_VERSION) {
         return .None
     }
     let plen: u64 = wire.get_u32_le(raw, 8u64).to_u64()
@@ -1981,10 +2295,16 @@ pub fn decode_pending_drops(raw: [u8]) -> Option<Vec<(PosKey, FdStack)>> {
         out.push((pos, st))
         i += 1u32
     }
+    let metas: Vec<FdMetaEntry> = if ver == DROPS_SAVE_VERSION {
+        let .Some(ms) = sv_get_metas(src, mut at) else { return .None }
+        move ms
+    } else {
+        Vec.new<FdMetaEntry>()
+    }
     if at != src.len() {
         return .None
     }
-    .Some(move out)
+    .Some((move out, move metas))
 }
 
 // ---------------------------------------------------------------------------

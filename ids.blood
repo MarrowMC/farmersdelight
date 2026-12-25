@@ -6,7 +6,7 @@ namespace farmersdelight
 /// Canonical Minecraft resource namespace and mod ID.
 pub const FD_NS: str = "farmersdelight"
 /// Mod version string matching `marrow.blood`.
-pub const FD_VERSION: str = "0.0.1"
+pub const FD_VERSION: str = "0.0.2"
 /// Creative tab path (`farmersdelight:farmersdelight`).
 pub const FD_TAB_PATH: str = "farmersdelight"
 

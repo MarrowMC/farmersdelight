@@ -8,7 +8,7 @@ An **unofficial, clean-room Marrow port** of [Farmer's Delight](https://github.c
 
 ## Status
 
-**`v0.0.1` (pre-release).** Targets standalone vanilla Minecraft `26.4.1` on Marrow `v0.3.8+` (post-`v0.3.7` `main` `aa2a399d+`, `SDK_SCHEMA_HASH=0xB19BF5A8C4EF8AD2`). See `PARITY.md` for the full feature manifest and live verification receipts.
+**`v0.0.2` (pre-release).** Targets standalone vanilla Minecraft `26.4.1` on Marrow `v0.3.9+` (`40b25370+`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.8"`). See `PARITY.md` for the full feature manifest and live verification receipts.
 
 ## Features
 
@@ -36,7 +36,7 @@ An **unofficial, clean-room Marrow port** of [Farmer's Delight](https://github.c
 ```powershell
 marrow check . --strict-wiring
 marrow test .
-marrow fuse --compile . -o farmersdelight.clot --mc 26.4.1 --release --include-c-tags
+marrow fuse --compile . -o farmersdelight.clot --mc 26.4.1 --release
 ```
 
 ## License & Attribution

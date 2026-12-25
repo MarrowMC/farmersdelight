@@ -1,8 +1,8 @@
 # Farmer's Delight Parity Manifest (`PARITY.md`)
 
 - **Upstream:** `https://github.com/vectorwing/FarmersDelight` (`1.21` branch, `v1.3.4`, commit `dd8b9b0bfec916a2da88a6d64e3a37f4a02c3259`, MIT)
-- **Target:** Standalone vanilla Minecraft `26.4.1` on Marrow `0.3.7` (`aa2a399d`, `SDK_SCHEMA_HASH=0xB19BF5A8C4EF8AD2`, `ABI_SCHEMA_HASH=0x85489C13272F9C82`)
-- **Port status:** `SHIPPED` (`v0.0.1`, `0` pending, `0` blocked).
+- **Target:** Standalone vanilla Minecraft `26.4.1` on Marrow `0.3.9` (`40b25370`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.8"`)
+- **Port status:** `SHIPPED` (`v0.0.2`, `0` pending, `0` blocked).
 - **Note on upstream `26.1` branch:** Checked `22fe987639` (2026-05-03); it is an incomplete WIP with `(ERRORS)` commits at `1.3.0`. Pinned `1.21` `v1.3.4` (`2026-08-29`) is the latest complete, released upstream version.
 
 ## Summary Counts

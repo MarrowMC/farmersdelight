@@ -3,10 +3,11 @@
 Mod {
     id: "farmersdelight"
     name: "Farmer's Delight (Unofficial Marrow Port)"
-    version: "0.0.1"
+    version: "0.0.2"
     side: .Both
-    sdk: "^0.3.7"
+    sdk: "^0.3.8"
     mc: ["26.4.1"]
+    include_c_tags: true
     license: "MIT"
     authors: ["MarrowMC", "vectorwing (upstream)"]
     repo: "https://github.com/MarrowMC/farmersdelight"
