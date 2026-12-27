@@ -1862,3 +1862,33 @@ test "world_load_and_datapack_reload_rebuild_addons" {
     }
     marrow.sim_close(move sim)
 }
+
+test "blocks_of_other_mods_heat_through_the_tags" {
+    let sim = marrow.sim_new()
+    marrow.sim_register_block_state(sim, 90u32, "addon:end_stove[lit=true]", true, 0u32, 2.0f32, [])
+    marrow.sim_register_block_state(sim, 91u32, "addon:end_stove[lit=false]", true, 0u32, 2.0f32, [])
+    marrow.sim_register_block_state(sim, 92u32, "addon:ember", true, 0u32, 2.0f32, [])
+    marrow.sim_register_block_state(sim, 93u32, "addon:chute", true, 0u32, 2.0f32, [])
+    marrow.sim_register_block_state(sim, 94u32, "addon:plain", true, 0u32, 2.0f32, [])
+    marrow.sim_register_block_state(sim, 95u32, "addon:end_stove[facing=north,lit=false,waterlogged=false]", true, 0u32, 2.0f32, [])
+    marrow.sim_register_block_state(sim, 96u32, "addon:ember[split=false,unlit=false]", true, 0u32, 2.0f32, [])
+    let sources: u64 = fd_hash("heat_sources")
+    marrow.sim_add_tag(sim, sources, resource.key_from_bits(content.id_hash_full("addon:end_stove")))
+    marrow.sim_add_tag(sim, sources, resource.key_from_bits(content.id_hash_full("addon:ember")))
+    marrow.sim_add_tag(sim, fd_hash("heat_conductors"), resource.key_from_bits(content.id_hash_full("addon:chute")))
+    let world: FdWorld = FdWorld.new()
+    provide { marrow.SimHost(sim) } {
+        // The block below, the one below that, and whether a pot above them is hot.
+        let cases: [(u32, u32, bool); 8] = [
+            (90u32, 94u32, true), (91u32, 90u32, false), (92u32, 94u32, true),
+            (93u32, 90u32, true), (93u32, 91u32, false), (94u32, 90u32, false),
+            (95u32, 90u32, false), (96u32, 94u32, true),
+        ]
+        for c in cases {
+            marrow.WorldWrite.set_block(0i32, 1i32, 63i32, 1i32, c.0)
+            marrow.WorldWrite.set_block(0i32, 1i32, 62i32, 1i32, c.1)
+            assert hk_is_heated(0i32, 1i32, 64i32, 1i32, world) == c.2
+        }
+    }
+    marrow.sim_close(move sim)
+}

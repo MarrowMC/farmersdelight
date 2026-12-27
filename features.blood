@@ -224,7 +224,7 @@ priv fn ft_is_dirt_or_sand_name(sn: str) -> bool {
         || sn.starts_with("farmersdelight:rich_soil")
 }
 
-priv fn ft_is_player_near_heat(pid: u32, world: FdWorld) -> bool needs { marrow.WorldRead } {
+priv fn ft_is_player_near_heat(pid: u32, world: FdWorld) -> bool needs { marrow.WorldRead, marrow.Data } {
     let dim: i32 = marrow.WorldRead.player_dim(pid)
     let p: marrow.Vec3d = marrow.WorldRead.player_pos(pid)
     let bx: i32 = std.f64.floor(p.x).to_i32()
@@ -243,7 +243,7 @@ priv fn ft_is_player_near_heat(pid: u32, world: FdWorld) -> bool needs { marrow.
                     }
                 } else {
                     let sn: str = hk_block_state_name_at(dim, bx + dx, by + dy, bz + dz)
-                    if is_heat_source_state_name(sn) {
+                    if hk_gives_heat(sn) {
                         return true
                     }
                 }
