@@ -238,6 +238,7 @@ priv fn hk_is_heated(dim: i32, x: i32, y: i32, z: i32, world: FdWorld) -> bool n
 /// The payload is `CUT_BYTES` long, little-endian: `dim`, `x`, `y`, `z` (`i32`), the player (`u32`)
 /// and the hash of the item that was cut (`u64`). A reply is ignored.
 pub const TOPIC_CUT: str = "farmersdelight:cut"
+/// Byte length of a `TOPIC_CUT` payload.
 pub const CUT_BYTES: u64 = 28u64
 
 priv fn hk_announce_cut(pos: PosKey, pid: u32, cut_hash: u64) needs { marrow.Core } {

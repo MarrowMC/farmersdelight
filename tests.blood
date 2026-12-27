@@ -970,6 +970,8 @@ test "simhost_port_io_and_dispenser_cutting_board" {
         on_block_event()
         let .Some(brep) = marrow.sim_take_block_event_reply(sim) else { assert false; return }
         assert (brep.flags & marrow.BEV_REPLY_CANCEL) != 0u32 && brep.damage == 1u32 && brep.shrink == 0u32
+        let disp_sent: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 { st.service_bus.calls.len() })
+        assert disp_sent == 0u64
 
         // wild_rice place check rejects dry air.
         let pchk: marrow.BlockHookEvent = marrow.block_hook_event_empty()
@@ -1635,20 +1637,22 @@ test "simhost_reload_preserves_mcp1_across_rotated_jvm_meta_ids" {
 
 test "a_cut_by_a_player_is_announced_to_other_mods_once" {
     let sim = marrow.sim_new()
-    let _ = marrow.sim_add_player(sim, 7u32, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 2.0 })
+    let _ = marrow.sim_add_player(sim, 7u32, -1i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 2.0 })
     marrow.sim_set_player_selected_slot(sim, 7u64, 0u32)
     marrow.sim_register_block_state(sim, 90u32, "farmersdelight:cutting_board[facing=north]", true, 0u32, 2.0f32, [])
     let cabbage: u64 = fd_hash("cabbage")
+    let shovel: u64 = mc_hash("iron_shovel")
     let knife: u64 = fd_hash("iron_knife")
     provide { marrow.SimHost(sim) } {
         on_init()
         on_world_load()
-        marrow.WorldWrite.set_block(0i32, 3i32, 64i32, -5i32, 90u32)
+        marrow.WorldWrite.set_block(-1i32, 3i32, 64i32, -5i32, 90u32)
     }
-    // Put a cabbage on the board, cut it, and use the knife on the empty board.
-    for held in [cabbage, knife, knife] {
+    // Put a cabbage on the board, try a wrong tool, cut it, and use the knife on the empty board.
+    for held in [cabbage, shovel, knife, knife] {
         let ev: marrow.EventContext = marrow.event_context_empty()
         ev.hook_id = 22u16
+        ev.dim = -1i32
         ev.x = 3i32
         ev.y = 64i32
         ev.z = -5i32
@@ -1662,19 +1666,22 @@ test "a_cut_by_a_player_is_announced_to_other_mods_once" {
             on_block_interact()
         }
         let sent: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 { st.service_bus.calls.len() })
-        assert sent == (if held == cabbage { 0u64 } else { 1u64 })
+        assert sent == (if held == knife { 1u64 } else { 0u64 })
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         let call: marrow.SimServiceCallRecord = st.service_bus.calls[0u64]
-        assert call.is_emit && call.hash == marrow.service_hash(TOPIC_CUT)
+        assert call.is_emit && call.hash == marrow.service_hash(TOPIC_CUT) && call.op == 0u16
         assert call.req.len() == CUT_BYTES
         let msg: [u8] = call.req.view_of()
-        assert wire.get_i32_le(msg, 0u64) == 0i32
+        assert wire.get_i32_le(msg, 0u64) == -1i32
         assert wire.get_i32_le(msg, 4u64) == 3i32
         assert wire.get_i32_le(msg, 8u64) == 64i32
         assert wire.get_i32_le(msg, 12u64) == -5i32
         assert wire.get_u32_le(msg, 16u64) == 7u32
         assert wire.get_u64_le(msg, 20u64) == cabbage
     })
+    provide { marrow.SimHost(sim) } {
+        on_shutdown()
+    }
     marrow.sim_close(move sim)
 }
