@@ -238,9 +238,16 @@ priv fn hk_in_block_tag(name: str, tag: str) -> bool needs { marrow.Data } {
     marrow.Data.tag_has(fd_hash(tag), resource.key_from_bits(content.id_hash_full(name[0u64..end])))
 }
 
+priv fn hk_is_lit_false(name: str) -> bool {
+    name.contains("[lit=false]")
+        || name.contains("[lit=false,")
+        || name.contains(",lit=false]")
+        || name.contains(",lit=false,")
+}
+
 /// A block of `#farmersdelight:heat_sources`. One with a `lit` property gives heat only while lit.
 priv fn hk_gives_heat(name: str) -> bool needs { marrow.Data } {
-    is_heat_source_state_name(name) || (!name.contains("lit=false") && hk_in_block_tag(name, "heat_sources"))
+    is_heat_source_state_name(name) || (!hk_is_lit_false(name) && hk_in_block_tag(name, "heat_sources"))
 }
 
 priv fn hk_is_heated(dim: i32, x: i32, y: i32, z: i32, world: FdWorld) -> bool needs { marrow.WorldRead, marrow.Data } {

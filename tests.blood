@@ -1870,6 +1870,8 @@ test "blocks_of_other_mods_heat_through_the_tags" {
     marrow.sim_register_block_state(sim, 92u32, "addon:ember", true, 0u32, 2.0f32, [])
     marrow.sim_register_block_state(sim, 93u32, "addon:chute", true, 0u32, 2.0f32, [])
     marrow.sim_register_block_state(sim, 94u32, "addon:plain", true, 0u32, 2.0f32, [])
+    marrow.sim_register_block_state(sim, 95u32, "addon:end_stove[facing=north,lit=false,waterlogged=false]", true, 0u32, 2.0f32, [])
+    marrow.sim_register_block_state(sim, 96u32, "addon:ember[split=false,unlit=false]", true, 0u32, 2.0f32, [])
     let sources: u64 = fd_hash("heat_sources")
     marrow.sim_add_tag(sim, sources, resource.key_from_bits(content.id_hash_full("addon:end_stove")))
     marrow.sim_add_tag(sim, sources, resource.key_from_bits(content.id_hash_full("addon:ember")))
@@ -1877,9 +1879,10 @@ test "blocks_of_other_mods_heat_through_the_tags" {
     let world: FdWorld = FdWorld.new()
     provide { marrow.SimHost(sim) } {
         // The block below, the one below that, and whether a pot above them is hot.
-        let cases: [(u32, u32, bool); 6] = [
+        let cases: [(u32, u32, bool); 8] = [
             (90u32, 94u32, true), (91u32, 90u32, false), (92u32, 94u32, true),
             (93u32, 90u32, true), (93u32, 91u32, false), (94u32, 90u32, false),
+            (95u32, 90u32, false), (96u32, 94u32, true),
         ]
         for c in cases {
             marrow.WorldWrite.set_block(0i32, 1i32, 63i32, 1i32, c.0)
