@@ -31,6 +31,10 @@ An **unofficial, clean-room Marrow port** of [Farmer's Delight](https://github.c
   - Pixel-aligned `Nourishment` (gilded hunger bar, allows eating when full) and `Comfort` (frosted health bar) `HOOK_HUD_PHASE` overlays, plus `HOOK_ITEM_TOOLTIP` lines (verified co-loaded with AppleSkin).
   - 5 village compost-pile structures (`pool_additions.json`), 5 village farm crop processor lists (`processor_additions.json`), 8 `villager_trade` entries, and all 23 upstream config options.
 
+## For other mods
+
+Farmer's Delight emits `farmersdelight:cut` with `Core.service_emit` when a player cuts something on a cutting board. Set `has_services: true`, call `Core.service_subscribe(marrow.service_hash("farmersdelight:cut"), true)` in `on_init`, and read the payload in `on_service_call`. It is 28 bytes, little-endian: dimension, x, y, z (`i32`), player (`u32`), and the hash of the item that was cut (`u64`).
+
 ## Development
 
 ```powershell

@@ -234,6 +234,25 @@ priv fn hk_is_heated(dim: i32, x: i32, y: i32, z: i32, world: FdWorld) -> bool n
     false
 }
 
+/// Topic that other mods can subscribe to: a player cut something on a cutting board.
+/// The payload is `CUT_BYTES` long, little-endian: `dim`, `x`, `y`, `z` (`i32`), the player (`u32`)
+/// and the hash of the item that was cut (`u64`). A reply is ignored.
+pub const TOPIC_CUT: str = "farmersdelight:cut"
+/// Byte length of a `TOPIC_CUT` payload.
+pub const CUT_BYTES: u64 = 28u64
+
+priv fn hk_announce_cut(pos: PosKey, pid: u32, cut_hash: u64) needs { marrow.Core } {
+    let msg: [u8; 28] = [0u8; 28]
+    wire.put_i32_le(mut msg, 0u64, pos.dim)
+    wire.put_i32_le(mut msg, 4u64, pos.x)
+    wire.put_i32_le(mut msg, 8u64, pos.y)
+    wire.put_i32_le(mut msg, 12u64, pos.z)
+    wire.put_u32_le(mut msg, 16u64, pid)
+    wire.put_u64_le(mut msg, 20u64, cut_hash)
+    let none: [u8; 0] = []
+    let _: i64 = marrow.Core.service_emit(marrow.service_hash(TOPIC_CUT), 0u16, msg, mut none)
+}
+
 priv fn hk_play_sound(sound_hash: u64, pos: PosKey, vol: f32, pitch: f32) needs { marrow.WorldWrite } {
     if sound_hash == 0u64 {
         return
@@ -2376,6 +2395,7 @@ pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWr
                     sl[0u64].dirty = true
                     marrow.Save.mark_dirty()
                     marrow.Core.cancel_event()
+                    hk_announce_cut(pos, pid, cut_hash)
                     return
                 }
             }
