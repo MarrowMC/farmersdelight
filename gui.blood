@@ -395,19 +395,16 @@ priv fn g_render_recipe_book(
         rui.page = 0u32
     }
 
-    // Collect filtered recipe indices (max 28).
-    let matches: [u32; 32] = [0u32; 32]
-    let cookable: [bool; 32] = [false; 32]
+    // Collect filtered recipe indices.
+    let matches: [u32; 512] = [0u32; 512]
     let mc: u64 = 0u64
     let i: u64 = 0u64
-    while i < rb.cooking.len() && mc < 32u64 {
+    while i < rb.cooking.len() && mc < FD_MAX_COOKING_RECIPES {
         let tab_ok: bool = rui.tab == TAB_ALL || rb.cooking[i].tab == rui.tab
         let q_ok: bool = g_ascii_lower_contains(rb.cooking[i].display_name, rui.search)
         if tab_ok && q_ok {
-            let can: bool = can_fill_cooking_recipe(rb, i.to_u32(), pot, pinv)
-            if !rui.cookable_only || can {
+            if !rui.cookable_only || can_fill_cooking_recipe(rb, i.to_u32(), pot, pinv) {
                 matches[mc] = i.to_u32()
-                cookable[mc] = can
                 mc += 1u64
             }
         }
@@ -428,7 +425,7 @@ priv fn g_render_recipe_book(
     let idx: u64 = 0u64
     while idx < GUI_RBOOK_PER_PAGE && start + idx < mc {
         let ridx: u32 = matches[start + idx]
-        let can: bool = cookable[start + idx]
+        let can: bool = can_fill_cooking_recipe(rb, ridx, pot, pinv)
         let col: u64 = idx % 5u64
         let row: u64 = idx / 5u64
         let cx: f32 = well.x + 3.0f32 + col.to_f32() * 25.0f32

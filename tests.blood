@@ -436,7 +436,7 @@ test "net_codecs_and_gameplay_formulas" {
     assert decode_c2s(buf[0u64..27u64]) is .None
     buf[25u64] = 9u8
     assert decode_c2s(buf[0u64..26u64]) is .None
-    let bad_rf: u64 = encode_c2s(.RecipeFill { pos: pos_key(0i32, 0i32, 64i32, 0i32), recipe_idx: 99u16 }, mut buf)
+    let bad_rf: u64 = encode_c2s(.RecipeFill { pos: pos_key(0i32, 0i32, 64i32, 0i32), recipe_idx: 512u16 }, mut buf)
     assert decode_c2s(buf[0u64..bad_rf]) is .None
 
     // Reach check rejects dead, wrong-dim, NaN, and > 8 blocks.
@@ -1681,6 +1681,183 @@ test "a_cut_by_a_player_is_announced_to_other_mods_once" {
         assert wire.get_u64_le(msg, 20u64) == cabbage
     })
     provide { marrow.SimHost(sim) } {
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+priv fn t_graph(ids: [str], jsons: [str]) -> Vec<u8> {
+    let rc: datapack.RecipeCompiler = datapack.RecipeCompiler.new(wire.MC_26_4_1)
+    let warnings: Vec<str> = Vec.new<str>()
+    let none: [u64; 0] = []
+    let mtag: [u8; 0] = []
+    let i: u64 = 0u64
+    while i < ids.len() {
+        assert rc.add_json(ids[i], jsons[i], none, mtag, mut warnings)
+        i += 1u64
+    }
+    rc.finish()
+}
+
+priv const T_SOUP: str = "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"#c:crops/carrot\",{\"type\":\"neoforge:compound\",\"children\":[{\"item\":\"minecraft:apple\"}]}],\"container\":{\"id\":\"minecraft:bowl\",\"count\":1},\"cookingtime\":40,\"experience\":1.0,\"recipe_book_tab\":\"meals\",\"result\":{\"id\":\"addon:carrot_soup\",\"count\":1}}"
+priv const T_BREAD: str = "{\"type\":\"farmersdelight:cutting\",\"ingredients\":[\"minecraft:bread\"],\"tool\":\"#c:tools/knife\",\"result\":[{\"item\":{\"id\":\"addon:slice\",\"count\":4}},{\"item\":{\"id\":\"addon:crumb\"},\"chance\":0.5}]}"
+priv const T_OWN_COOK: str = "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"minecraft:apple\"],\"result\":{\"id\":\"farmersdelight:apple_cider\"}}"
+priv const T_OWN_CUT: str = "{\"type\":\"farmersdelight:cutting\",\"ingredients\":[\"minecraft:cake\"],\"tool\":\"#c:tools/knife\",\"result\":[{\"item\":{\"id\":\"farmersdelight:cake_slice\",\"count\":7}}]}"
+
+test "addon_recipes_and_knives_are_cooked_and_cut" {
+    let sim = marrow.sim_new()
+    let ids: [str; 4] = ["addon:cooking/soup", "addon:cutting/bread", "farmersdelight:cooking/apple_cider", "farmersdelight:cutting/cake"]
+    let jsons: [str; 4] = [T_SOUP, T_BREAD, T_OWN_COOK, T_OWN_CUT]
+    marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), t_graph(ids, jsons))
+    marrow.sim_add_tag(sim, content.id_hash_full("c:crops/carrot"), resource.key_from_bits(mc_hash("carrot")))
+    marrow.sim_add_tag(sim, content.id_hash_full("c:tools/knife"), resource.key_from_bits(content.id_hash_full("addon:cleaver")))
+    let cat: FdCatalog = FdCatalog.new()
+    let rb: FdRecipeBook = FdRecipeBook.new()
+    provide { marrow.SimHost(sim) } {
+        ad_load(mut cat, mut rb)
+    }
+    // Farmer's Delight's own two are in the graph and must not be doubled.
+    assert rb.cooking.len() == FD_COOKING_RECIPE_COUNT.to_u64() + 1u64
+    assert rb.cutting.len() == FD_CUTTING_RECIPE_COUNT.to_u64() + 1u64
+
+    let pot: CookingPotState = CookingPotState.new(pos_key(0i32, 0i32, 64i32, 0i32), 2u8)
+    pot.heated = true
+    pot.slots[0u64] = FdStack.new(mc_hash("apple"), 1i32, 0u32)
+    pot.slots[1u64] = FdStack.new(mc_hash("carrot"), 1i32, 0u32)
+    pot.slots[POT_SLOT_CONTAINER] = FdStack.new(mc_hash("bowl"), 1i32, 0u32)
+    let rems: [FdStack; 6] = [FdStack.empty(); 6]
+    let t: u32 = 0u32
+    while t < 40u32 {
+        let _ = tick_cooking_pot(mut pot, rb, cat, mut rems)
+        t += 1u32
+    }
+    assert pot.slots[POT_SLOT_OUTPUT].item_hash == content.id_hash_full("addon:carrot_soup")
+    assert pot.stored_xp_x1000 == 1000u64
+    assert FdCatalog.item_name(cat, content.id_hash_full("addon:carrot_soup")) == "Carrot Soup"
+
+    let cleaver: u64 = content.id_hash_full("addon:cleaver")
+    assert FdCatalog.is_knife(cat, cleaver)
+    let .Some(ri) = match_cutting_recipe(rb, mc_hash("bread"), FdCatalog.tool_of(cat, cleaver)) else {
+        assert false
+        return
+    }
+    let cr: u64 = ri.to_u64()
+    assert rb.cutting[cr].out_count == 2u8
+    assert rb.cutting[cr].outs[0u64].count == 4i32 && rb.cutting[cr].outs[0u64].chance_bps == 10000u16
+    assert rb.cutting[cr].outs[1u64].chance_bps == 5000u16
+    marrow.sim_close(move sim)
+}
+
+test "broken_addon_recipes_are_skipped" {
+    let sim = marrow.sim_new()
+    let ids: [str; 8] = ["addon:a", "addon:b", "addon:c", "addon:d", "addon:e", "addon:f", "addon:g", "addon:h"]
+    let jsons: [str; 8] = [
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:a\",\"a:b\",\"a:c\",\"a:d\",\"a:e\",\"a:f\",\"a:g\"],\"result\":{\"id\":\"a:x\"}}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:a\"]}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[{\"type\":\"a:custom\"}],\"result\":{\"id\":\"a:x\"}}",
+        "{\"type\":\"farmersdelight:cutting\",\"ingredients\":[\"a:a\"],\"tool\":\"#a:hammers\",\"result\":[{\"item\":{\"id\":\"a:x\"}}]}",
+        "{\"type\":\"farmersdelight:cutting\",\"ingredients\":[\"a:a\"],\"tool\":\"#c:tools/knife\",\"result\":[\"a:v\",\"a:w\",\"a:x\",\"a:y\",\"a:z\"]}",
+        "{\"type\":\"farmersdelight:cutting\",\"ingredients\":7,\"tool\":[[[]]],\"result\":{}}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[{\"type\":\"neoforge:intersection\",\"children\":[\"a:a\",\"a:b\"]}],\"result\":{\"id\":\"a:x\"}}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:a\",\"#\"],\"result\":{\"id\":\"a:x\"}}",
+    ]
+    marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), t_graph(ids, jsons))
+    let cat: FdCatalog = FdCatalog.new()
+    let rb: FdRecipeBook = FdRecipeBook.new()
+    let pool_before: u64 = rb.item_pool.len()
+    provide { marrow.SimHost(sim) } {
+        ad_load(mut cat, mut rb)
+    }
+    assert rb.cooking.len() == FD_COOKING_RECIPE_COUNT.to_u64()
+    assert rb.cutting.len() == FD_CUTTING_RECIPE_COUNT.to_u64()
+    assert rb.item_pool.len() == pool_before
+
+    // Corrupt non-MRC2 recipe graph bytes are ignored cleanly.
+    let junk: Vec<u8> = Vec.filled<u8>(4u64, 0xABu8)
+    marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), move junk)
+    provide { marrow.SimHost(sim) } {
+        ad_load(mut cat, mut rb)
+    }
+    assert rb.cooking.len() == FD_COOKING_RECIPE_COUNT.to_u64()
+    assert rb.cutting.len() == FD_CUTTING_RECIPE_COUNT.to_u64()
+    marrow.sim_close(move sim)
+}
+
+test "addon_recipe_order_does_not_depend_on_load_order" {
+    let ids: [str; 3] = ["a:one", "b:two", "c:three"]
+    let jsons: [str; 3] = [
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:a\"],\"result\":{\"id\":\"a:one\"}}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"#a:empty\"],\"result\":{\"id\":\"b:two\"}}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:c\"],\"result\":{\"id\":\"c:three\"}}",
+    ]
+    let back_ids: [str; 3] = ["c:three", "b:two", "a:one"]
+    let back_jsons: [str; 3] = [
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:c\"],\"result\":{\"id\":\"c:three\"}}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"#a:empty\"],\"result\":{\"id\":\"b:two\"}}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:a\"],\"result\":{\"id\":\"a:one\"}}",
+    ]
+    let first = marrow.sim_new()
+    let second = marrow.sim_new()
+    marrow.sim_set_clot_section(first, content.SECT_RECIPE_GRAPH.to_u8(), t_graph(ids, jsons))
+    marrow.sim_set_clot_section(second, content.SECT_RECIPE_GRAPH.to_u8(), t_graph(back_ids, back_jsons))
+    let cat: FdCatalog = FdCatalog.new()
+    let a: FdRecipeBook = FdRecipeBook.new()
+    let b: FdRecipeBook = FdRecipeBook.new()
+    provide { marrow.SimHost(first) } {
+        ad_load(mut cat, mut a)
+    }
+    provide { marrow.SimHost(second) } {
+        ad_load(mut cat, mut b)
+    }
+    // An empty tag keeps its place, so tags cannot shift indices between processes.
+    assert a.cooking.len() == 31u64 && b.cooking.len() == 31u64
+    assert a.cooking[28u64].cook_time == 200u32
+    let i: u64 = 28u64
+    let pot: CookingPotState = CookingPotState.new(pos_key(0i32, 0i32, 64i32, 0i32), 2u8)
+    let pinv: [FdStack; 36] = [FdStack.empty(); 36]
+    while i < 31u64 {
+        assert a.cooking[i].result_hash == b.cooking[i].result_hash
+        if a.cooking[i].result_hash == content.id_hash_full("b:two") {
+            assert !can_fill_cooking_recipe(a, i.to_u32(), pot, pinv)
+        }
+        i += 1u64
+    }
+    assert !can_fill_cooking_recipe(a, 200u32, pot, pinv)
+    assert !fill_cooking_pot_recipe(mut pot, mut pinv, a, cat, 200u32)
+    marrow.sim_close(move first)
+    marrow.sim_close(move second)
+}
+
+test "world_load_and_datapack_reload_rebuild_addons" {
+    let sim = marrow.sim_new()
+    let ids: [str; 1] = ["addon:cooking/soup"]
+    let jsons: [str; 1] = [T_SOUP]
+    marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), t_graph(ids, jsons))
+    let cleaver: u64 = content.id_hash_full("addon:cleaver")
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+    }
+    // On a remote client the item tags come after the world load.
+    marrow.sim_add_tag(sim, content.id_hash_full("c:crops/carrot"), resource.key_from_bits(mc_hash("carrot")))
+    provide { marrow.SimHost(sim) } {
+        on_client_tick()
+        let .Some(lease) = hk_claim() else { assert false; return }
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        assert sl[0u64].rb.cooking[FD_COOKING_RECIPE_COUNT.to_u64()].ings[0u64].len == 1u32
+        hk_release(move lease)
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.service_bus.data_revision = 2u64
+    })
+    marrow.sim_add_tag(sim, content.id_hash_full("farmersdelight:tools/knives"), resource.key_from_bits(cleaver))
+    provide { marrow.SimHost(sim) } {
+        on_server_tick()
+        let .Some(lease) = hk_claim() else { assert false; return }
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        assert sl[0u64].rb.cooking.len() == FD_COOKING_RECIPE_COUNT.to_u64() + 1u64
+        assert FdCatalog.is_knife(sl[0u64].cat, cleaver)
+        hk_release(move lease)
         on_shutdown()
     }
     marrow.sim_close(move sim)

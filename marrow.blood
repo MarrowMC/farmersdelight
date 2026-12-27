@@ -5,7 +5,7 @@ Mod {
     name: "Farmer's Delight (Unofficial Marrow Port)"
     version: "0.0.3"
     side: .Both
-    sdk: "^0.3.8"
+    sdk: "^0.3.9"
     mc: ["26.4.1"]
     include_c_tags: true
     license: "MIT"

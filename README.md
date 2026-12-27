@@ -8,7 +8,7 @@ An **unofficial, clean-room Marrow port** of [Farmer's Delight](https://github.c
 
 ## Status
 
-**`v0.0.3` (pre-release).** Targets standalone vanilla Minecraft `26.4.1` on Marrow `v0.3.9+` (`40b25370+`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.8"`). See `PARITY.md` for the full feature manifest and live verification receipts.
+**`v0.0.3` (pre-release).** Targets standalone vanilla Minecraft `26.4.1` on Marrow `v0.3.9+` (`40b25370+`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.9"`). See `PARITY.md` for the full feature manifest and live verification receipts.
 
 ## Features
 
@@ -34,6 +34,40 @@ An **unofficial, clean-room Marrow port** of [Farmer's Delight](https://github.c
 ## For other mods
 
 Farmer's Delight emits `farmersdelight:cut` with `Core.service_emit` when a player cuts something on a cutting board. Set `has_services: true`, call `Core.service_subscribe(marrow.service_hash("farmersdelight:cut"), true)` in `on_init`, and read the payload in `on_service_call`. It is 28 bytes, little-endian: dimension, x, y, z (`i32`), player (`u32`), and the hash of the item that was cut (`u64`).
+
+## Recipes and knives from other mods
+
+Another mod needs only data files. Items in `#c:tools/knife` or `#farmersdelight:tools/knives` work as knives. Recipes in `data/<ns>/marrow_recipe/` (or `recipe/`) are added when the world loads. Item tags are read again on `/reload`. Client and server need the same mods.
+
+A Cooking Pot recipe takes 1 to 6 ingredients and one result. Leave out `container` if the food needs none:
+
+```json
+{
+  "type": "farmersdelight:cooking",
+  "ingredients": ["#c:drinks/milk", "#c:crops/carrot"],
+  "container": { "id": "minecraft:bowl" },
+  "cookingtime": 400,
+  "experience": 1.0,
+  "recipe_book_tab": "meals",
+  "result": { "id": "mymod:carrot_soup", "count": 1 }
+}
+```
+
+A Cutting Board recipe takes one ingredient, a tool and 1 to 4 results:
+
+```json
+{
+  "type": "farmersdelight:cutting",
+  "ingredients": ["#c:foods/bread"],
+  "tool": "#c:tools/knife",
+  "result": [
+    { "item": { "id": "mymod:bread_slice", "count": 4 } },
+    { "item": { "id": "mymod:crumbs" }, "chance": 0.5 }
+  ]
+}
+```
+
+A recipe that cannot be used is skipped with a warning in the log.
 
 ## Development
 
