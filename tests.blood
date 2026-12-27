@@ -1632,3 +1632,49 @@ test "simhost_reload_preserves_mcp1_across_rotated_jvm_meta_ids" {
     }
     marrow.sim_close(move sim)
 }
+
+test "a_cut_by_a_player_is_announced_to_other_mods_once" {
+    let sim = marrow.sim_new()
+    let _ = marrow.sim_add_player(sim, 7u32, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 2.0 })
+    marrow.sim_set_player_selected_slot(sim, 7u64, 0u32)
+    marrow.sim_register_block_state(sim, 90u32, "farmersdelight:cutting_board[facing=north]", true, 0u32, 2.0f32, [])
+    let cabbage: u64 = fd_hash("cabbage")
+    let knife: u64 = fd_hash("iron_knife")
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        marrow.WorldWrite.set_block(0i32, 3i32, 64i32, -5i32, 90u32)
+    }
+    // Put a cabbage on the board, cut it, and use the knife on the empty board.
+    for held in [cabbage, knife, knife] {
+        let ev: marrow.EventContext = marrow.event_context_empty()
+        ev.hook_id = 22u16
+        ev.x = 3i32
+        ev.y = 64i32
+        ev.z = -5i32
+        ev.player_id = 7u32
+        ev.block_state_id = 90u32
+        ev.block_hash = fd_hash("cutting_board")
+        ev.item_hash = held
+        marrow.sim_set_event_context(sim, ev)
+        provide { marrow.SimHost(sim) } {
+            let _: bool = marrow.WorldWrite.set_player_slot(7u32, 0u16, marrow.StackHandle { key: resource.key_from_bits(held), amount: 1i64, aux_val: 0u64 })
+            on_block_interact()
+        }
+        let sent: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 { st.service_bus.calls.len() })
+        assert sent == (if held == cabbage { 0u64 } else { 1u64 })
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        let call: marrow.SimServiceCallRecord = st.service_bus.calls[0u64]
+        assert call.is_emit && call.hash == marrow.service_hash(TOPIC_CUT)
+        assert call.req.len() == CUT_BYTES
+        let msg: [u8] = call.req.view_of()
+        assert wire.get_i32_le(msg, 0u64) == 0i32
+        assert wire.get_i32_le(msg, 4u64) == 3i32
+        assert wire.get_i32_le(msg, 8u64) == 64i32
+        assert wire.get_i32_le(msg, 12u64) == -5i32
+        assert wire.get_u32_le(msg, 16u64) == 7u32
+        assert wire.get_u64_le(msg, 20u64) == cabbage
+    })
+    marrow.sim_close(move sim)
+}
