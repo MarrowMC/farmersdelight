@@ -2,6 +2,16 @@
 
 All notable changes to the unofficial Marrow port of Farmer's Delight are recorded here.
 
+## 2026-12-27 v0.0.4
+
+### Highlights
+
+- Blocks in the heat tags heat Cooking Pots and Skillets, including blocks that other mods or data packs add. ([#9](https://github.com/MarrowMC/farmersdelight/pull/9))
+- Other mods can add Cooking Pot and Cutting Board recipes and their own knives with data files. ([#8](https://github.com/MarrowMC/farmersdelight/pull/8))
+- Other mods can react when a player cuts something on a Cutting Board. ([#6](https://github.com/MarrowMC/farmersdelight/pull/6))
+
+**Full Changelog**: https://github.com/MarrowMC/farmersdelight/compare/v0.0.3...v0.0.4
+
 ## 2026-12-26 v0.0.3
 
 Mod Menu metadata and icon update for standalone vanilla Minecraft `26.4.1`. Built and verified against Marrow `v0.3.9` (`40b25370`, `SDK_SCHEMA_HASH=0x4300B5E946B6B30F`, `sdk: "^0.3.8"`).
