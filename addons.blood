@@ -8,6 +8,12 @@ namespace farmersdelight
 
 /// Most Cooking Pot recipes the Recipe Book and `RecipeFill` packet can address.
 pub const FD_MAX_COOKING_RECIPES: u64 = 512u64
+priv const FD_MAX_CUTTING_RECIPES: u64 = 2048u64
+priv const FD_MAX_FOUND_RECIPES: u32 = 8192u32
+priv const FD_MAX_TAG_MEMBERS: i64 = 16_384i64
+priv const FD_MAX_ITEM_POOL: u64 = 65_536u64
+priv const FD_MAX_LEARNED_ITEMS: u64 = 16_384u64
+priv const FD_MAX_ID_BYTES: u64 = 256u64
 
 priv fn ad_field(cur: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
     try { cur.opt_field(key)? } catch { std.json.Bad { .. } => Option<std.json.Cursor>.None }
@@ -75,28 +81,41 @@ priv fn ad_title(id: str) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
+priv fn ad_norm_id(id: str) -> str {
+    if id.contains(":") { id.clone() } else { "minecraft:${id}" }
+}
+
 /// Hashes an item id and remembers its string, so that screens can draw and name it.
 priv fn ad_learn(mut cat: FdCatalog, id: str) -> u64 {
     if id.is_empty() {
         return 0u64
     }
-    let full: str = if id.contains(":") { id.clone() } else { "minecraft:${id}" }
+    let full: str = ad_norm_id(id)
     let h: u64 = content.id_hash_full(full)
-    if !cat.id_by_hash.contains(h) {
+    if full.len() <= FD_MAX_ID_BYTES && cat.id_by_hash.len() < FD_MAX_LEARNED_ITEMS && !cat.id_by_hash.contains(h) {
         cat_put_name(mut cat, full, ad_title(full))
     }
     h
 }
 
+priv fn ad_push_item(mut pool: Vec<u64>, h: u64) {
+    if h != 0u64 && pool.len() < FD_MAX_ITEM_POOL {
+        pool.push(h)
+    }
+}
+
 priv fn ad_tag_members(tag: str) -> Vec<u64> needs { marrow.Data } {
-    let h: u64 = content.id_hash_full(tag)
+    if tag.is_empty() {
+        return Vec.new<u64>()
+    }
+    let h: u64 = content.id_hash_full(ad_norm_id(tag))
     let none: [u64; 0] = []
-    let n: i64 = marrow.Data.tag_entries(1u8, h, mut none)
-    if n <= 0i64 {
+    let n: i64 = marrow.Data.tag_entries(marrow.TAG_KIND_ITEM, h, mut none)
+    if n <= 0i64 || n > FD_MAX_TAG_MEMBERS {
         return Vec.new<u64>()
     }
     let out: Vec<u64> = Vec.filled<u64>(n.to_u64(), 0u64)
-    if marrow.Data.tag_entries(1u8, h, mut out.view_of_mut()) != n {
+    if marrow.Data.tag_entries(marrow.TAG_KIND_ITEM, h, mut out.view_of_mut()) != n {
         out.clear()
     }
     move out
@@ -105,8 +124,8 @@ priv fn ad_tag_members(tag: str) -> Vec<u64> needs { marrow.Data } {
 priv fn ad_push_tag(mut pool: Vec<u64>, tag: str) needs { marrow.Data } {
     let members: Vec<u64> = ad_tag_members(tag)
     let i: u64 = 0u64
-    while i < members.len() {
-        pool.push(members[i])
+    while i < members.len() && pool.len() < FD_MAX_ITEM_POOL {
+        ad_push_item(mut pool, members[i])
         i += 1u64
     }
 }
@@ -120,9 +139,12 @@ priv fn ad_expand(mut cat: FdCatalog, mut pool: Vec<u64>, cur: std.json.Cursor, 
     if !s.is_empty() {
         let raw: [u8] = s
         if raw[0u64] == '#' {
+            if raw.len() <= 1u64 {
+                return false
+            }
             ad_push_tag(mut pool, std.text.from_utf8_lossy(raw[1u64..raw.len()]))
         } else {
-            pool.push(ad_learn(mut cat, s))
+            ad_push_item(mut pool, ad_learn(mut cat, s))
         }
         return true
     }
@@ -140,15 +162,19 @@ priv fn ad_expand(mut cat: FdCatalog, mut pool: Vec<u64>, cur: std.json.Cursor, 
         ad_push_tag(mut pool, tag)
         return true
     }
-    // `neoforge:compound` lists its alternatives in `children`.
+    // `neoforge:compound` lists its alternatives in `children` (do not treat `intersection` as a union).
     if ad_field(cur, "children") is .Some(children) {
+        let kind: str = ad_field_str(cur, "type")
+        if !kind.is_empty() && !std.bytes.eq(kind, "neoforge:compound") {
+            return false
+        }
         return ad_expand(mut cat, mut pool, children, depth + 1u64)
     }
     let item: str = ad_item_id(cur)
     if item.is_empty() {
         return false
     }
-    pool.push(ad_learn(mut cat, item))
+    ad_push_item(mut pool, ad_learn(mut cat, item))
     true
 }
 
@@ -204,10 +230,12 @@ priv fn ad_tool(cat: FdCatalog, cur: std.json.Cursor) -> u8 {
     }
     let s: str = ad_item_id(cur)
     let raw: [u8] = s
-    if raw.len() > 0u64 && raw[0u64] == '#' {
+    if raw.len() == 0u64 {
+        TOOL_NONE
+    } else if raw[0u64] == '#' {
         ad_tag_tool(std.text.from_utf8_lossy(raw[1u64..raw.len()]))
     } else {
-        FdCatalog.tool_of(cat, content.id_hash_full(s))
+        FdCatalog.tool_of(cat, content.id_hash_full(ad_norm_id(s)))
     }
 }
 
@@ -226,25 +254,29 @@ priv fn ad_cooking(
     let result_id: str = ad_item_id(result)
     let out: Option<datapack.RecipeOutput> = datapack.mrcp2_output_at(raw, rec.out_off)
     let .Some(o) = out else { return "no result" }
-    if result_id.is_empty() || rec.out_len != 1u8 || o.kind != 0u8 {
+    if result_id.is_empty() || rec.out_len != 1u8 || o.kind != 0u8 || o.id_hash == 0u64 || o.count == 0u32 {
         return "no single item result"
     }
     let .Some(list) = ad_field(root, "ingredients") else { return "no ingredients" }
+    let pool_start: u64 = rb.item_pool.len()
     let ings: [IngSpan; 6] = [rb_empty_span(); 6]
     let n: u64 = 0u64
     let it: std.json.Cursor = list
     while ad_next(mut it) is .Some(el) {
         if n >= 6u64 {
+            rb.item_pool.truncate(pool_start)
             return "more than 6 ingredients"
         }
         let off: u64 = rb.item_pool.len()
         if !ad_expand(mut cat, mut rb.item_pool, el, 0u64) {
+            rb.item_pool.truncate(pool_start)
             return "unknown ingredient"
         }
         ings[n] = IngSpan { off: off.to_u32(), len: (rb.item_pool.len() - off).to_u32() }
         n += 1u64
     }
     if n == 0u64 {
+        rb.item_pool.truncate(pool_start)
         return "no ingredients"
     }
     let container: str = if ad_field(root, "container") is .Some(c) { ad_item_id(c) } else { "" }
@@ -280,20 +312,32 @@ priv fn ad_cutting(
     rec: datapack.RecipeRecord,
     root: std.json.Cursor,
 ) -> str needs { marrow.Data } {
+    if rb.cutting.len() >= FD_MAX_CUTTING_RECIPES {
+        return "too many cutting recipes"
+    }
     let .Some(result) = ad_field(root, "result") else { return "no result" }
     if rec.out_len == 0u8 || rec.out_len > 4u8 {
         return "needs 1 to 4 results"
     }
-    let ids: std.json.Cursor = result
-    while ad_next(mut ids) is .Some(el) {
-        let _: u64 = ad_learn(mut cat, ad_item_id(el))
+    if ad_is_array(result) {
+        let ids: std.json.Cursor = result
+        let seen: u64 = 0u64
+        while seen < 4u64 && ad_next(mut ids) is .Some(el) {
+            let _: u64 = ad_learn(mut cat, ad_item_id(el))
+            seen += 1u64
+        }
+    } else {
+        let _: u64 = ad_learn(mut cat, ad_item_id(result))
     }
     let outs: [ChanceOut; 4] = [rb_empty_out(); 4]
     let k: u64 = 0u64
     while k < rec.out_len.to_u64() {
+        if k > (std.u32.MAX - rec.out_off).to_u64() {
+            return "no result"
+        }
         let out: Option<datapack.RecipeOutput> = datapack.mrcp2_output_at(raw, rec.out_off + k.to_u32())
         let .Some(o) = out else { return "no result" }
-        if o.kind != 0u8 {
+        if o.kind != 0u8 || o.id_hash == 0u64 || o.count == 0u32 {
             return "result is not an item"
         }
         outs[k] = ChanceOut {
@@ -318,6 +362,7 @@ priv fn ad_cutting(
     let .Some(first) = ad_next(mut it) else { return "no ingredient" }
     let off: u64 = rb.item_pool.len()
     if !ad_expand(mut cat, mut rb.item_pool, first, 0u64) {
+        rb.item_pool.truncate(off)
         return "unknown ingredient"
     }
     let sound: str = if ad_field(root, "sound") is .Some(s) {
@@ -327,7 +372,7 @@ priv fn ad_cutting(
         ""
     }
     let sound_hash: u64 = if !sound.is_empty() {
-        content.id_hash_full(sound)
+        content.id_hash_full(ad_norm_id(sound))
     } else if tool_kind == TOOL_KNIFE {
         fd_hash("block.cutting_board.knife_cut")
     } else {
@@ -348,7 +393,8 @@ priv fn ad_recipes(mut cat: FdCatalog, mut rb: FdRecipeBook, raw: [u8], own: Set
     let type_hash: u64 = fd_hash(kind)
     let none: [u32; 0] = []
     let n: u32 = datapack.mrcp2_find_by_type_into(raw, type_hash, mut none)
-    let found: Vec<u32> = Vec.filled<u32>(n.to_u64(), 0u32)
+    let cap: u32 = if n > FD_MAX_FOUND_RECIPES { FD_MAX_FOUND_RECIPES } else { n }
+    let found: Vec<u32> = Vec.filled<u32>(cap.to_u64(), 0u32)
     let _: u32 = datapack.mrcp2_find_by_type_into(raw, type_hash, mut found.view_of_mut())
     let i: u64 = 0u64
     while i < found.len() {
@@ -392,7 +438,9 @@ priv fn ad_load(mut cat: FdCatalog, mut rb: FdRecipeBook) needs { marrow.Core, m
         let members: Vec<u64> = ad_tag_members(tags[t])
         let m: u64 = 0u64
         while m < members.len() {
-            cat.tool_kind.insert(members[m], TOOL_KNIFE)
+            if members[m] != 0u64 {
+                cat.tool_kind.insert(members[m], TOOL_KNIFE)
+            }
             m += 1u64
         }
         t += 1u64
@@ -404,8 +452,13 @@ priv fn ad_load(mut cat: FdCatalog, mut rb: FdRecipeBook) needs { marrow.Core, m
     if total <= 0i64 {
         return
     }
+    let max_graph: u64 = marrow.BMOD_MAX_CLOT_SECTION_RESP_BYTES - 12u64
+    if total.to_u64() > max_graph {
+        marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: recipe graph exceeds ${max_graph} B (${total} B); skipping addon recipes")
+        return
+    }
     let raw: Vec<u8> = Vec.filled<u8>(total.to_u64(), 0u8)
-    if marrow.Data.read_clot_section(section, mut raw.view_of_mut()) != total {
+    if marrow.Data.read_clot_section(section, mut raw.view_of_mut()) != total || !datapack.verify_mrcp2(raw.view_of()) {
         marrow.Core.log(marrow.LogLevel.Warn, "farmersdelight: could not read the recipe graph (${total} B)")
         return
     }

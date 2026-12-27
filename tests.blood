@@ -1750,18 +1750,31 @@ test "addon_recipes_and_knives_are_cooked_and_cut" {
 
 test "broken_addon_recipes_are_skipped" {
     let sim = marrow.sim_new()
-    let ids: [str; 6] = ["addon:a", "addon:b", "addon:c", "addon:d", "addon:e", "addon:f"]
-    let jsons: [str; 6] = [
+    let ids: [str; 8] = ["addon:a", "addon:b", "addon:c", "addon:d", "addon:e", "addon:f", "addon:g", "addon:h"]
+    let jsons: [str; 8] = [
         "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:a\",\"a:b\",\"a:c\",\"a:d\",\"a:e\",\"a:f\",\"a:g\"],\"result\":{\"id\":\"a:x\"}}",
         "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:a\"]}",
         "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[{\"type\":\"a:custom\"}],\"result\":{\"id\":\"a:x\"}}",
         "{\"type\":\"farmersdelight:cutting\",\"ingredients\":[\"a:a\"],\"tool\":\"#a:hammers\",\"result\":[{\"item\":{\"id\":\"a:x\"}}]}",
         "{\"type\":\"farmersdelight:cutting\",\"ingredients\":[\"a:a\"],\"tool\":\"#c:tools/knife\",\"result\":[\"a:v\",\"a:w\",\"a:x\",\"a:y\",\"a:z\"]}",
         "{\"type\":\"farmersdelight:cutting\",\"ingredients\":7,\"tool\":[[[]]],\"result\":{}}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[{\"type\":\"neoforge:intersection\",\"children\":[\"a:a\",\"a:b\"]}],\"result\":{\"id\":\"a:x\"}}",
+        "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"a:a\",\"#\"],\"result\":{\"id\":\"a:x\"}}",
     ]
     marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), t_graph(ids, jsons))
     let cat: FdCatalog = FdCatalog.new()
     let rb: FdRecipeBook = FdRecipeBook.new()
+    let pool_before: u64 = rb.item_pool.len()
+    provide { marrow.SimHost(sim) } {
+        ad_load(mut cat, mut rb)
+    }
+    assert rb.cooking.len() == FD_COOKING_RECIPE_COUNT.to_u64()
+    assert rb.cutting.len() == FD_CUTTING_RECIPE_COUNT.to_u64()
+    assert rb.item_pool.len() == pool_before
+
+    // Corrupt non-MRC2 recipe graph bytes are ignored cleanly.
+    let junk: Vec<u8> = Vec.filled<u8>(4u64, 0xABu8)
+    marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), move junk)
     provide { marrow.SimHost(sim) } {
         ad_load(mut cat, mut rb)
     }
@@ -1800,10 +1813,17 @@ test "addon_recipe_order_does_not_depend_on_load_order" {
     assert a.cooking.len() == 31u64 && b.cooking.len() == 31u64
     assert a.cooking[28u64].cook_time == 200u32
     let i: u64 = 28u64
+    let pot: CookingPotState = CookingPotState.new(pos_key(0i32, 0i32, 64i32, 0i32), 2u8)
+    let pinv: [FdStack; 36] = [FdStack.empty(); 36]
     while i < 31u64 {
         assert a.cooking[i].result_hash == b.cooking[i].result_hash
+        if a.cooking[i].result_hash == content.id_hash_full("b:two") {
+            assert !can_fill_cooking_recipe(a, i.to_u32(), pot, pinv)
+        }
         i += 1u64
     }
+    assert !can_fill_cooking_recipe(a, 200u32, pot, pinv)
+    assert !fill_cooking_pot_recipe(mut pot, mut pinv, a, cat, 200u32)
     marrow.sim_close(move first)
     marrow.sim_close(move second)
 }
