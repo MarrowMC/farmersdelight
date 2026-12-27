@@ -391,11 +391,10 @@ priv fn ad_cutting(
 
 priv fn ad_recipes(mut cat: FdCatalog, mut rb: FdRecipeBook, raw: [u8], own: Set<u64>, kind: str) needs { marrow.Core, marrow.Data } {
     let type_hash: u64 = fd_hash(kind)
-    let none: [u32; 0] = []
-    let n: u32 = datapack.mrcp2_find_by_type_into(raw, type_hash, mut none)
-    let cap: u32 = if n > FD_MAX_FOUND_RECIPES { FD_MAX_FOUND_RECIPES } else { n }
-    let found: Vec<u32> = Vec.filled<u32>(cap.to_u64(), 0u32)
-    let _: u32 = datapack.mrcp2_find_by_type_into(raw, type_hash, mut found.view_of_mut())
+    // One scan into a full buffer: a count-only scan is vectorized into `__udivti3`, which Windows cannot link.
+    let found: Vec<u32> = Vec.filled<u32>(FD_MAX_FOUND_RECIPES.to_u64(), 0u32)
+    let n: u32 = datapack.mrcp2_find_by_type_into(raw, type_hash, mut found.view_of_mut())
+    found.truncate(n.to_u64())
     let i: u64 = 0u64
     while i < found.len() {
         let got: Option<datapack.RecipeRecord> = datapack.mrcp2_recipe_at(raw, found[i])
