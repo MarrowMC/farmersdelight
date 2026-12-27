@@ -574,6 +574,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -604,6 +611,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -642,6 +656,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -672,6 +693,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -710,6 +738,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -740,6 +775,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -869,6 +911,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -921,6 +970,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -997,6 +1053,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -1065,6 +1128,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -1214,6 +1284,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -1249,6 +1326,30 @@
       "body": {
         "type": "cmd",
         "text": "/clear @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 64 5 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 0 64 5 farmersdelight:stove[facing=north,lit=true]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/kill @e[type=minecraft:item]"
       }
     },
     {
@@ -1307,6 +1408,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -1337,6 +1445,13 @@
       "expect_status": 200,
       "expect_content_type": "image/png",
       "save": "04_held_skillet_cooking.png"
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
     },
     {
       "method": "POST",
@@ -1390,6 +1505,13 @@
       "path": "/wait",
       "body": {
         "ticks": 35
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -2119,6 +2241,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -2205,6 +2334,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -2232,6 +2368,22 @@
       "block": "farmersdelight:tomatoes",
       "props": {
         "age": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/kill @e[type=minecraft:item]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/clear @p"
       }
     },
     {
@@ -2281,6 +2433,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -2308,6 +2467,14 @@
       "block": "farmersdelight:brown_mushroom_colony",
       "props": {
         "age": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/kill @e[type=minecraft:item]"
       }
     },
     {
@@ -2381,6 +2548,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -2430,6 +2604,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -2562,6 +2743,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -2626,6 +2814,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -2698,6 +2893,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -2762,6 +2964,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -3063,6 +3272,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -3078,6 +3294,13 @@
       "path": "/wait",
       "body": {
         "ticks": 25
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -3119,6 +3342,13 @@
       "path": "/wait",
       "body": {
         "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -3208,6 +3438,13 @@
       "path": "/wait",
       "body": {
         "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -3348,6 +3585,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -3405,6 +3649,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -3542,6 +3793,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -3587,35 +3845,105 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 20
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 20
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 5
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 20
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
       }
     },
     {
@@ -3696,6 +4024,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -3711,6 +4046,13 @@
       "path": "/wait",
       "body": {
         "ticks": 12
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -3938,7 +4280,7 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 6
+        "ticks": 12
       }
     },
     {
@@ -4066,7 +4408,21 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
       }
     },
     {
@@ -4154,14 +4510,42 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 20
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
       }
     },
     {
@@ -4235,6 +4619,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -4249,7 +4640,28 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 42
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -4339,6 +4751,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -4353,7 +4772,28 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 42
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
@@ -4400,21 +4840,63 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 20
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 20
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 5
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
       }
     },
     {
@@ -4761,6 +5243,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -4903,6 +5392,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "click",
@@ -4980,6 +5476,13 @@
       "path": "/wait",
       "body": {
         "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
       }
     },
     {
