@@ -40,7 +40,7 @@ Mod {
         Link { key: "modmenu.modrinth", url: "https://modrinth.com/mod/farmers-delight" },
         Link { key: "modmenu.curseforge", url: "https://www.curseforge.com/minecraft/mc-mods/farmers-delight" }
     ]
-    namespaces: ["farmersdelight"]
+    namespaces: ["farmersdelight", "farmersdelight_age3", "farmersdelight_age7", "farmersdelight_pot", "farmersdelight_srv4", "farmersdelight_srv8"]
     has_config_screen: false
     caps: [.Render, .Machine, .WorldRead, .WorldWrite, .Hud, .Input, .Assets, .Net, .Gen, .Save]
     hooks: [
