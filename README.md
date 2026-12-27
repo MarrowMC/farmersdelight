@@ -69,6 +69,14 @@ A Cutting Board recipe takes one ingredient, a tool and 1 to 4 results:
 
 A recipe that cannot be used is skipped with a warning in the log.
 
+## Heat from other mods
+
+The Cooking Pot and the Skillet also follow these block tags, so another mod or a data pack can add its own stove:
+
+- `#farmersdelight:heat_sources` gives heat. A block with a `lit` property does so only while it is lit.
+- `#farmersdelight:heat_conductors` passes on heat from the block below it.
+- `#farmersdelight:tray_heat_sources` puts a tray under the pot or skillet. Add the block to `heat_sources` as well.
+
 ## Development
 
 ```powershell

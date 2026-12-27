@@ -229,21 +229,35 @@ priv fn hk_set_mod_block(dim: i32, x: i32, y: i32, z: i32, path: str) -> bool ne
     false
 }
 
-priv fn hk_is_heated(dim: i32, x: i32, y: i32, z: i32, world: FdWorld) -> bool needs { marrow.WorldRead } {
+/// Whether the block of a state name is in a block tag. Lets other mods and data packs add to our tags.
+priv fn hk_in_block_tag(name: str, tag: str) -> bool needs { marrow.Data } {
+    if name.is_empty() || name == "minecraft:air" {
+        return false
+    }
+    let end: u64 = name.find("[") catch { NotFound { .. } => name.len() }
+    marrow.Data.tag_has(fd_hash(tag), resource.key_from_bits(content.id_hash_full(name[0u64..end])))
+}
+
+/// A block of `#farmersdelight:heat_sources`. One with a `lit` property gives heat only while lit.
+priv fn hk_gives_heat(name: str) -> bool needs { marrow.Data } {
+    is_heat_source_state_name(name) || (!name.contains("lit=false") && hk_in_block_tag(name, "heat_sources"))
+}
+
+priv fn hk_is_heated(dim: i32, x: i32, y: i32, z: i32, world: FdWorld) -> bool needs { marrow.WorldRead, marrow.Data } {
     // Check tracked Stove directly below first (avoids 1-tick mirror lag on ignite/extinguish).
     if FdWorld.find_stove(world, pos_key(dim, x, y - 1i32, z)) is .Some(si) {
         return world.stoves[si].lit
     }
     let below: str = hk_block_state_name_at(dim, x, y - 1i32, z)
-    if is_heat_source_state_name(below) {
+    if hk_gives_heat(below) {
         return true
     }
-    if is_heat_conductor_state_name(below) {
+    if is_heat_conductor_state_name(below) || hk_in_block_tag(below, "heat_conductors") {
         if FdWorld.find_stove(world, pos_key(dim, x, y - 2i32, z)) is .Some(si2) {
             return world.stoves[si2].lit
         }
         let below2: str = hk_block_state_name_at(dim, x, y - 2i32, z)
-        return is_heat_source_state_name(below2)
+        return hk_gives_heat(below2)
     }
     false
 }
@@ -1968,7 +1982,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Input, marrow.WorldRea
 }
 
 /// Block placement hook (`HOOK_BLOCK_PLACE`).
-pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Data } {
     let ev: marrow.EventContext = marrow.Core.event_context()
     if ev.hook_id == 0u16 || ev.block_hash == 0u64 {
         return
@@ -1999,7 +2013,7 @@ pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
         }
         p.heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
         let below: str = hk_block_state_name_at(pos.dim, pos.x, pos.y - 1i32, pos.z)
-        if is_tray_heat_source_state_name(below) {
+        if is_tray_heat_source_state_name(below) || hk_in_block_tag(below, "tray_heat_sources") {
             p.support = SUPPORT_TRAY
             ft_sync_pot_blockstate(p)
         }
@@ -2021,7 +2035,7 @@ pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
         let sk: SkilletState = SkilletState.new(pos, facing, sk_mid, fa8)
         sk.heated = hk_is_heated(pos.dim, pos.x, pos.y, pos.z, sl[0u64].world)
         let below: str = hk_block_state_name_at(pos.dim, pos.x, pos.y - 1i32, pos.z)
-        if is_tray_heat_source_state_name(below) {
+        if is_tray_heat_source_state_name(below) || hk_in_block_tag(below, "tray_heat_sources") {
             ft_sync_skillet_blockstate(sk, true)
         }
         sl[0u64].world.skillets.push(sk)
@@ -2287,7 +2301,7 @@ pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWr
         if sneaking && held_h == 0u64 {
             let p: CookingPotState = sl[0u64].world.pots[pi]
             let below: str = hk_block_state_name_at(pos.dim, pos.x, pos.y - 1i32, pos.z)
-            let def_sup: u8 = if is_tray_heat_source_state_name(below) { SUPPORT_TRAY } else { SUPPORT_NONE }
+            let def_sup: u8 = if is_tray_heat_source_state_name(below) || hk_in_block_tag(below, "tray_heat_sources") { SUPPORT_TRAY } else { SUPPORT_NONE }
             p.support = if p.support == SUPPORT_HANDLE { def_sup } else { SUPPORT_HANDLE }
             sl[0u64].world.pots[pi] = p
             ft_sync_pot_blockstate(p)
@@ -2813,7 +2827,7 @@ priv fn hk_handle_finish_use(mut st: FdLiveState, pid: u32, ih: u64) needs { mar
     }
 }
 
-priv fn hk_try_start_held_skillet(mut st: FdLiveState, pid: u32, hand: u8, hslot: u16, is_creative: bool) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+priv fn hk_try_start_held_skillet(mut st: FdLiveState, pid: u32, hand: u8, hslot: u16, is_creative: bool) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
     if pid == 0u32 {
         return false
     }
