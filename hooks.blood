@@ -41,6 +41,10 @@ pub struct FdLiveState {
     pub cat: FdCatalog
     /// Precomputed flat-CSR recipe book (28 cooking + 105 cutting + 16 campfire).
     pub rb: FdRecipeBook
+    /// `Data.data_revision` that `cat` and `rb` were built against.
+    pub addon_rev: u64
+    /// Set on world load. A client gets a remote server's item tags only after that hook.
+    pub addons_early: bool
     /// Persistent world workstation and block state.
     pub world: FdWorld
     /// Cached `raw_biome_id -> BIOME_*` lookup table from `Data.registry_ids`.
@@ -121,6 +125,8 @@ priv fn hk_new_live_state() -> FdLiveState {
         cfg: FdConfig.defaults()
         cat: FdCatalog.new()
         rb: FdRecipeBook.new()
+        addon_rev: 0u64
+        addons_early: false
         world: FdWorld.new()
         biome_buckets: Vec.new<u8>()
         active_screen: SCREEN_NONE
@@ -161,6 +167,14 @@ priv fn hk_claim() -> Option<marrow.StateLease<FdStateAnchor>> needs { marrow.Co
 
 priv fn hk_release(move lease: marrow.StateLease<FdStateAnchor>) {
     marrow.state_release<FdStateAnchor>(move lease)
+}
+
+/// Rebuilds the catalog and recipe book with what other mods add. Item tags must be bound.
+priv fn hk_load_addons(mut st: FdLiveState) needs { marrow.Core, marrow.Data } {
+    st.addon_rev = marrow.Data.data_revision()
+    st.cat = FdCatalog.new()
+    st.rb = FdRecipeBook.new()
+    ad_load(mut st.cat, mut st.rb)
 }
 
 priv fn hk_clear_ui_only(mut st: FdLiveState) {
@@ -1684,7 +1698,7 @@ pub fn on_config_reload() needs { marrow.Core, marrow.Save } {
 }
 
 /// Fixed-rate server tick (`HOOK_SERVER_TICK`).
-pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net } {
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save, marrow.Net, marrow.Data } {
     let .Some(lease) = hk_claim() else { return }
     defer hk_release(move lease)
     let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
@@ -1692,6 +1706,10 @@ pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
     sl[0u64].server_tick += 1u64
     sl[0u64].c2s_this_tick = 0u32
     let tick: u64 = sl[0u64].server_tick
+    // `/reload` rebinds item tags and bumps the revision.
+    if marrow.Data.data_revision() != sl[0u64].addon_rev {
+        hk_load_addons(mut sl[0u64])
+    }
     if !sl[0u64].defaults_applied {
         ft_apply_vanilla_item_defaults(sl[0u64].cfg)
         sl[0u64].defaults_applied = true
@@ -1864,11 +1882,15 @@ pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
 }
 
 /// Fixed-rate client tick (`HOOK_CLIENT_TICK`).
-pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Ui, marrow.Net } {
+pub fn on_client_tick() needs { marrow.Core, marrow.Input, marrow.Ui, marrow.Net, marrow.Data } {
     let .Some(lease) = hk_claim() else { return }
     defer hk_release(move lease)
     let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
     sl[0u64].client_tick += 1u64
+    if sl[0u64].addons_early {
+        sl[0u64].addons_early = false
+        hk_load_addons(mut sl[0u64])
+    }
     hk_poll_close_keys(mut sl[0u64])
     if sl[0u64].active_screen != SCREEN_NONE && !sl[0u64].pending_srv_close {
         let host_open: bool = marrow.Ui.gui_screen_open()
@@ -3113,6 +3135,8 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
     sl[0u64].held_skillets.clear()
     FdMetaCache.clear(mut sl[0u64].meta_cache)
     sl[0u64].unmirrored_meta.clear()
+    hk_load_addons(mut sl[0u64])
+    sl[0u64].addons_early = true
     hk_load_pending_drops_now(mut sl[0u64])
     sl[0u64].cfg = load_fd_config()
     ft_apply_vanilla_item_defaults(sl[0u64].cfg)
