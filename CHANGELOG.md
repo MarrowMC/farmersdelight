@@ -4,11 +4,23 @@ All notable changes to the unofficial Marrow port of Farmer's Delight are record
 
 ## 2026-12-27 v0.0.4
 
+Addon support and compatibility update for standalone vanilla Minecraft `26.4.1`. Built and verified against Marrow `v0.3.18` (`3462ed65`, `SDK_SCHEMA_HASH=0x9EF6883C411F7AA9`, `sdk: "^0.3.9"`).
+
 ### Highlights
 
 - Blocks in the heat tags heat Cooking Pots and Skillets, including blocks that other mods or data packs add. ([#9](https://github.com/MarrowMC/farmersdelight/pull/9))
 - Other mods can add Cooking Pot and Cutting Board recipes and their own knives with data files. ([#8](https://github.com/MarrowMC/farmersdelight/pull/8))
 - Other mods can react when a player cuts something on a Cutting Board. ([#6](https://github.com/MarrowMC/farmersdelight/pull/6))
+
+### Compatibility & Packaging
+
+#### Bug fixes
+
+- Bone meal works on crops of other mods again; `BEV_BONEMEAL_CHECK` is now vetoed only for `farmersdelight:` blocks. ([#11](https://github.com/MarrowMC/farmersdelight/pull/11))
+- The mod links on Windows again by scanning matching addon recipes in a single pass instead of a count-only pass that triggered an unresolved `__udivti3` symbol ([anomalyco/blood#9582](https://github.com/anomalyco/blood/issues/9582)). ([#12](https://github.com/MarrowMC/farmersdelight/pull/12))
+- Declared block state namespaces in `marrow.blood` so `marrow pack` succeeds on Marrow `v0.3.13+`. ([#7](https://github.com/MarrowMC/farmersdelight/pull/7))
+
+Thanks to [@G9Pedro](https://github.com/G9Pedro) for all of the contributions in this release!
 
 **Full Changelog**: https://github.com/MarrowMC/farmersdelight/compare/v0.0.3...v0.0.4
 
