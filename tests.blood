@@ -997,6 +997,32 @@ test "simhost_port_io_and_dispenser_cutting_board" {
     marrow.sim_close(move sim)
 }
 
+test "bone_meal_check_is_vetoed_only_for_own_blocks" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    marrow.sim_register_block_state(sim, 90u32, "farmersdelight:cabbages[age=7]", true, 0u32, 0.0f32, [])
+    marrow.sim_register_block_state(sim, 91u32, "farmersdelight:cabbages[age=3]", true, 0u32, 0.0f32, [])
+    marrow.sim_register_block_state(sim, 92u32, "addon:cucumbers[age=3]", true, 0u32, 0.0f32, [])
+    provide { marrow.SimHost(sim) } {
+        let asks: [(u32, u64, bool); 3] = [
+            (90u32, fd_hash("cabbages"), true),
+            (91u32, fd_hash("cabbages"), false),
+            (92u32, content.id_hash("addon", "cucumbers"), false),
+        ]
+        for i in 0u64..3u64 {
+            let (state, hash, vetoed): (u32, u64, bool) = asks[i]
+            let ev: marrow.BlockHookEvent = marrow.block_hook_event_empty()
+            ev.kind = marrow.BEV_BONEMEAL_CHECK
+            ev.y = 64i32
+            ev.state = state
+            ev.block_hash = hash
+            marrow.sim_set_block_event(sim, .Some(ev))
+            on_block_event()
+            assert marrow.sim_take_block_event_reply(sim).is_some() == vetoed
+        }
+    }
+}
+
 test "simhost_entity_interact_dog_food_and_world_render" {
     let sim = marrow.sim_new()
     let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 2.0 })
