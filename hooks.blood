@@ -1259,6 +1259,12 @@ priv fn hk_handle_c2s(mut st: FdLiveState, sender_id: u32, pkt: FdC2s) needs { m
                     )
                     if committed {
                         if took_out {
+                            let before_out: FdStack = before_cont[POT_SLOT_OUTPUT]
+                            let after_out: FdStack = pot.slots[POT_SLOT_OUTPUT]
+                            let taken: i32 = before_out.count - after_out.count
+                            if !FdStack.is_empty(before_out) && taken > 0i32 {
+                                let _: bool = marrow.WorldWrite.player_award_stat(pid, marrow.STAT_ITEM_CRAFTED, before_out.item_hash, taken)
+                            }
                             let xp: i32 = pot_take_xp(mut pot, mut st.rng)
                             if xp > 0i32 {
                                 ft_spawn_xp_at(pos, xp)

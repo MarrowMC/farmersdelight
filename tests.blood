@@ -2016,3 +2016,87 @@ test "issue_18_stove_portbus_registration_and_io" {
         on_shutdown()
     }
 }
+
+priv fn t_sim_stat_sum(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, pid: u32, stat_type: u8, target_hash: u64) -> i32 {
+    std.sync.Shared.with_mutex<marrow.SimState, i32>(sim, |mut st: marrow.SimState| {
+        let sum: i32 = 0i32
+        let i: u64 = 0u64
+        while i < st.player_ops.stats.len() {
+            let a: marrow.SimStatAward = st.player_ops.stats[i]
+            if a.player_id == pid && a.stat_type == stat_type && a.target_hash == target_hash {
+                sum += a.amount
+            }
+            i += 1u64
+        }
+        sum
+    })
+}
+
+test "issue_21_cooking_pot_output_awards_stat_item_crafted" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 0.5, y: 64.0, z: 1.0 })
+    let h_soup: u64 = fd_hash("tomato_sauce")
+    let h_cob: u64 = mc_hash("cobblestone")
+    let ppos: PosKey = pos_key(0i32, 0i32, 64i32, 2i32)
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        on_server_tick()
+
+        let .Some(lease) = hk_claim() else { assert false; return }
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        let pot: CookingPotState = CookingPotState.new(ppos, 2u8)
+        pot.slots[POT_SLOT_OUTPUT] = FdStack.new(h_soup, 10i32, 0u32)
+        sl[0u64].world.pots.push(pot)
+        hk_open_screen_server(mut sl[0u64], 1u32, SCREEN_COOKING_POT, ppos)
+        hk_release(move lease)
+
+        // 1. Right-click pickup half (5 of 10) awards 5.
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_COOKING_POT, pos: ppos, slot_idx: POT_SLOT_OUTPUT.to_u16(), action: ACT_PICKUP_HALF, arg: 0u8 })
+        assert t_sim_stat_sum(sim, 1u32, marrow.STAT_ITEM_CRAFTED, h_soup) == 5i32
+
+        // 2. Left-click pickup remaining 5 into matching cursor stack awards 5 more (total 10).
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_COOKING_POT, pos: ppos, slot_idx: POT_SLOT_OUTPUT.to_u16(), action: ACT_PICKUP_ALL, arg: 0u8 })
+        assert t_sim_stat_sum(sim, 1u32, marrow.STAT_ITEM_CRAFTED, h_soup) == 10i32
+
+        // Place carried stack into player slot 0 and refill output slot with 4 for shift-click test.
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_COOKING_POT, pos: ppos, slot_idx: 9u16, action: ACT_PLACE_ALL, arg: 0u8 })
+        let .Some(l2) = hk_claim() else { assert false; return }
+        let sl2: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut l2.value.inner)
+        sl2[0u64].world.pots[0u64].slots[POT_SLOT_OUTPUT] = FdStack.new(h_soup, 4i32, 0u32)
+        hk_release(move l2)
+
+        // 3. Shift-click (quick-move) output slot awards 4 (total 14).
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_COOKING_POT, pos: ppos, slot_idx: POT_SLOT_OUTPUT.to_u16(), action: ACT_QUICK_MOVE, arg: 0u8 })
+        assert t_sim_stat_sum(sim, 1u32, marrow.STAT_ITEM_CRAFTED, h_soup) == 14i32
+
+        // 4. Partial shift-click when inventory only has room for 2 more (max_stack - 2 in slot 0, rest full).
+        let .Some(l3) = hk_claim() else { assert false; return }
+        let sl3: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut l3.value.inner)
+        let smax: i32 = FdCatalog.max_stack(sl3[0u64].cat, h_soup)
+        sl3[0u64].world.pots[0u64].slots[POT_SLOT_OUTPUT] = FdStack.new(h_soup, 5i32, 0u32)
+        hk_release(move l3)
+        assert smax >= 4i32
+        assert marrow.WorldWrite.set_player_slot(1u32, 0u16, stack_to_handle(FdStack.new(h_soup, smax - 2i32, 0u32)))
+        let s: u16 = 1u16
+        while s < 36u16 {
+            assert marrow.WorldWrite.set_player_slot(1u32, s, stack_to_handle(FdStack.new(h_cob, 64i32, 0u32)))
+            s += 1u16
+        }
+        let .Some(l4) = hk_claim() else { assert false; return }
+        let sl4: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut l4.value.inner)
+        hk_sync_pinv_from_host(mut sl4[0u64], 1u32, true)
+        hk_release(move l4)
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_COOKING_POT, pos: ppos, slot_idx: POT_SLOT_OUTPUT.to_u16(), action: ACT_QUICK_MOVE, arg: 0u8 })
+        assert t_sim_stat_sum(sim, 1u32, marrow.STAT_ITEM_CRAFTED, h_soup) == 16i32
+
+        // 5. Shift-click with completely full inventory awards 0 more (stays 16).
+        t_send_c2s_local(.SlotClick { screen_id: SCREEN_COOKING_POT, pos: ppos, slot_idx: POT_SLOT_OUTPUT.to_u16(), action: ACT_QUICK_MOVE, arg: 0u8 })
+        assert t_sim_stat_sum(sim, 1u32, marrow.STAT_ITEM_CRAFTED, h_soup) == 16i32
+
+        t_send_c2s_local(.CloseScreen { screen_id: SCREEN_COOKING_POT })
+        on_shutdown()
+    }
+}
