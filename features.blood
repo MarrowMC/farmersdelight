@@ -1358,6 +1358,75 @@ pub fn on_port_io() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, ma
             marrow.Save.mark_dirty()
         }
         let _: bool = marrow.port_io_reply_amount(moved)
+        return
+    }
+
+    // 5. Stove: 6 single-item campfire-cookable grilling slots.
+    if FdWorld.find_stove(sl[0u64].world, pos) is .Some(sti) {
+        let s: StoveState = sl[0u64].world.stoves[sti]
+        if req.op == marrow.PORT_IO_OP_QUERY {
+            let st_i: u64 = req.slot_start.to_u64()
+            let buf: [marrow.PortSlotView; 6] = [marrow.port_slot_view_empty(); 6]
+            let n: u64 = 0u64
+            while st_i + n < STOVE_SLOTS && n < STOVE_SLOTS {
+                let v: marrow.PortSlotView = ft_slot_view(sl[0u64].cat, s.slots[st_i + n])
+                v.capacity = 1i64
+                buf[n] = v
+                n += 1u64
+            }
+            let _: bool = marrow.port_io_reply_slots(STOVE_SLOTS.to_u32(), buf[0u64..n])
+            return
+        }
+        let moved: i64 = 0i64
+        if req.op == marrow.PORT_IO_OP_INSERT {
+            if !FdStack.is_empty(in_stack) && !FdStack.is_opaque(in_stack) {
+                if match_campfire_recipe(sl[0u64].rb, in_stack.item_hash) is .Some(rec) {
+                    if req.slot_start != marrow.PORT_IO_SLOT_ANY {
+                        let idx: u64 = req.slot_start.to_u64()
+                        if idx < STOVE_SLOTS && FdStack.is_empty(s.slots[idx]) {
+                            moved = 1i64
+                            if !req.simulate {
+                                s.slots[idx] = FdStack.new(in_stack.item_hash, 1i32, in_stack.meta_id)
+                                s.progress[idx] = 0u32
+                                s.total[idx] = rec.cook_time
+                            }
+                        }
+                    } else {
+                        let want: i32 = amt_i32
+                        let k: u64 = 0u64
+                        while k < STOVE_SLOTS && moved < want.to_i64() {
+                            if FdStack.is_empty(s.slots[k]) {
+                                moved += 1i64
+                                if !req.simulate {
+                                    s.slots[k] = FdStack.new(in_stack.item_hash, 1i32, in_stack.meta_id)
+                                    s.progress[k] = 0u32
+                                    s.total[k] = rec.cook_time
+                                }
+                            }
+                            k += 1u64
+                        }
+                    }
+                }
+            }
+        } else if req.op == marrow.PORT_IO_OP_EXTRACT {
+            moved = ft_extract_range(mut s.slots, 0u64, STOVE_SLOTS, req.slot_start, req.resource_hash, req.meta_id, req.amount, req.simulate)
+            if !req.simulate && moved > 0i64 {
+                let k: u64 = 0u64
+                while k < STOVE_SLOTS {
+                    if FdStack.is_empty(s.slots[k]) {
+                        s.progress[k] = 0u32
+                        s.total[k] = 0u32
+                    }
+                    k += 1u64
+                }
+            }
+        }
+        if !req.simulate && moved > 0i64 {
+            sl[0u64].world.stoves[sti] = s
+            sl[0u64].dirty = true
+            marrow.Save.mark_dirty()
+        }
+        let _: bool = marrow.port_io_reply_amount(moved)
     }
 }
 
