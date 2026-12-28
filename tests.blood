@@ -1918,3 +1918,101 @@ test "blocks_of_other_mods_heat_through_the_tags" {
     }
     marrow.sim_close(move sim)
 }
+
+test "issue_18_stove_portbus_registration_and_io" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        let spos: PosKey = pos_key(0i32, 7i32, 64i32, 7i32)
+        let .Some(lease) = hk_claim() else { assert false; return }
+        let sl: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease.value.inner)
+        sl[0u64].world.stoves.push(StoveState.new(spos, 2u8, true))
+        hk_register_all_ports(sl[0u64].world)
+        hk_release(move lease)
+
+        // All 6 faces registered as dynamic PORT_DOMAIN_ITEM with capacity 6.
+        let f: u8 = 0u8
+        while f < 6u8 {
+            let .Some(pv) = marrow.sim_port_get(sim, marrow.port_endpoint_key(0i32, 7i32, 64i32, 7i32, f, marrow.PORT_DOMAIN_ITEM)) else { assert false; return }
+            assert pv.capacity == 6i64 && (pv.flags & marrow.PORT_FLAG_DYNAMIC) != 0u32
+            f += 1u8
+        }
+
+        // QUERY returns 6 single-item slots (and respects slot_start).
+        let rq: marrow.PortIoRequest = marrow.port_io_request_empty()
+        rq.op = marrow.PORT_IO_OP_QUERY
+        rq.face = 1u8; rq.x = 7i32; rq.y = 64i32; rq.z = 7i32
+        rq.domain = marrow.PORT_DOMAIN_ITEM; rq.slot_start = 0u32; rq.amount = 6i64
+        marrow.sim_set_port_io_request(sim, .Some(rq))
+        on_port_io()
+        let .Some(rep_q) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+        assert rep_q.amount_or_total == 6i64 && rep_q.slots.len() == 6u64 && rep_q.slots[0u64].capacity == 1i64
+
+        rq.slot_start = 4u32
+        marrow.sim_set_port_io_request(sim, .Some(rq))
+        on_port_io()
+        let .Some(rep_q2) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+        assert rep_q2.amount_or_total == 6i64 && rep_q2.slots.len() == 2u64
+
+        // INSERT rejects non-cookable item and opaque meta.
+        let ri: marrow.PortIoRequest = rq
+        ri.op = marrow.PORT_IO_OP_INSERT
+        ri.slot_start = marrow.PORT_IO_SLOT_ANY
+        ri.resource_hash = mc_hash("stone"); ri.amount = 4i64
+        marrow.sim_set_port_io_request(sim, .Some(ri))
+        on_port_io()
+        assert marrow.sim_take_port_io_reply(sim).get()?.amount_or_total == 0i64
+
+        ri.resource_hash = mc_hash("beef"); ri.meta_id = FD_META_INVALID
+        marrow.sim_set_port_io_request(sim, .Some(ri))
+        on_port_io()
+        assert marrow.sim_take_port_io_reply(sim).get()?.amount_or_total == 0i64
+
+        // Simulate INSERT of 10 beef -> 6 without mutating.
+        ri.meta_id = 0u32; ri.amount = 10i64; ri.simulate = true
+        marrow.sim_set_port_io_request(sim, .Some(ri))
+        on_port_io()
+        assert marrow.sim_take_port_io_reply(sim).get()?.amount_or_total == 6i64
+
+        // Targeted INSERT into slot 2 takes 1; second insert into slot 2 takes 0.
+        ri.simulate = false; ri.slot_start = 2u32; ri.amount = 5i64
+        marrow.sim_set_port_io_request(sim, .Some(ri))
+        on_port_io()
+        assert marrow.sim_take_port_io_reply(sim).get()?.amount_or_total == 1i64
+        marrow.sim_set_port_io_request(sim, .Some(ri))
+        on_port_io()
+        assert marrow.sim_take_port_io_reply(sim).get()?.amount_or_total == 0i64
+
+        // SLOT_ANY fills the remaining 5 slots (1 item each).
+        ri.slot_start = marrow.PORT_IO_SLOT_ANY; ri.amount = 10i64
+        marrow.sim_set_port_io_request(sim, .Some(ri))
+        on_port_io()
+        assert marrow.sim_take_port_io_reply(sim).get()?.amount_or_total == 5i64
+
+        // EXTRACT slot 2 removes the item and resets its cooking timer.
+        let re: marrow.PortIoRequest = ri
+        re.op = marrow.PORT_IO_OP_EXTRACT; re.slot_start = 2u32; re.amount = 1i64
+        marrow.sim_set_port_io_request(sim, .Some(re))
+        on_port_io()
+        assert marrow.sim_take_port_io_reply(sim).get()?.amount_or_total == 1i64
+
+        let .Some(lease2) = hk_claim() else { assert false; return }
+        let sl2: [FdLiveState] = std.Box.view_of_mut<FdLiveState>(mut lease2.value.inner)
+        let stv: StoveState = sl2[0u64].world.stoves[0u64]
+        assert FdStack.is_empty(stv.slots[2u64]) && stv.progress[2u64] == 0u32 && stv.total[2u64] == 0u32
+        assert stv.slots[0u64].count == 1i32 && stv.total[0u64] > 0u32
+        assert stv.slots[5u64].count == 1i32 && stv.total[5u64] > 0u32
+        // Removing the stove unregisters all 6 faces.
+        assert hk_remove_at_pos(mut sl2[0u64], spos, false, false, 0u64)
+        hk_release(move lease2)
+
+        f = 0u8
+        while f < 6u8 {
+            assert marrow.sim_port_get(sim, marrow.port_endpoint_key(0i32, 7i32, 64i32, 7i32, f, marrow.PORT_DOMAIN_ITEM)).is_none()
+            f += 1u8
+        }
+        on_shutdown()
+    }
+}

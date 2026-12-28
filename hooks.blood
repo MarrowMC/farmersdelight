@@ -1103,6 +1103,11 @@ priv fn hk_register_all_ports(w: FdWorld) needs { marrow.WorldWrite } {
         hk_register_dyn_ports_6(w.skillets[i].pos, 64i64)
         i += 1u64
     }
+    i = 0u64
+    while i < w.stoves.len() {
+        hk_register_dyn_ports_6(w.stoves[i].pos, STOVE_SLOTS.to_i64())
+        i += 1u64
+    }
 }
 
 priv fn hk_unregister_all_ports(w: FdWorld) needs { marrow.WorldWrite } {
@@ -1124,6 +1129,11 @@ priv fn hk_unregister_all_ports(w: FdWorld) needs { marrow.WorldWrite } {
     i = 0u64
     while i < w.skillets.len() {
         hk_unregister_ports_6(w.skillets[i].pos)
+        i += 1u64
+    }
+    i = 0u64
+    while i < w.stoves.len() {
+        hk_unregister_ports_6(w.stoves[i].pos)
         i += 1u64
     }
 }
@@ -1558,6 +1568,7 @@ priv fn hk_remove_at_pos(mut st: FdLiveState, pos: PosKey, is_creative: bool, dr
     let changed: bool = false
     if FdWorld.find_stove(st.world, pos) is .Some(si) {
         if swap_remove_copy<StoveState>(mut st.world.stoves, si) is .Some(s) {
+            hk_unregister_ports_6(pos)
             if drop_contents {
                 let k: u64 = 0u64
                 while k < STOVE_SLOTS {
@@ -2006,6 +2017,7 @@ pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
         let _: bool = hk_remove_at_pos(mut sl[0u64], pos, true, false, 0u64)
         let s: StoveState = StoveState.new(pos, facing, true)
         sl[0u64].world.stoves.push(s)
+        hk_register_dyn_ports_6(pos, STOVE_SLOTS.to_i64())
         hk_sync_stove_blockstate(s)
         sl[0u64].dirty = true
         marrow.Save.mark_dirty()
@@ -2235,6 +2247,7 @@ pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWr
             .None => {
                 let s0: StoveState = StoveState.new(pos, facing, sn.contains("lit=true"))
                 sl[0u64].world.stoves.push(s0)
+                hk_register_dyn_ports_6(pos, STOVE_SLOTS.to_i64())
                 sl[0u64].world.stoves.len() - 1u64
             }
         }
