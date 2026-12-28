@@ -3,6 +3,6 @@
   "values": [
     "#minecraft:overrides_mushroom_light_requirement",
     "farmersdelight:rich_soil",
-    "#minecraft:dirt"
+    "#minecraft:substrate_overworld"
   ]
 }

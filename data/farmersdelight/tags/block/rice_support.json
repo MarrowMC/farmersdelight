@@ -1,7 +1,7 @@
 {
   "replace": false,
   "values": [
-    "#minecraft:dirt",
+    "#minecraft:substrate_overworld",
     "farmersdelight:rich_soil"
   ]
 }
