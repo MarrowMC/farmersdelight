@@ -9,6 +9,7 @@ Bug fix update for standalone vanilla Minecraft `26.4.1`. Built and verified aga
 ### Highlights
 
 - Rice and Sandy Shrubs can be planted on grass again, and Mushroom Colonies on mud and moss. ([#16](https://github.com/MarrowMC/farmersdelight/pull/16))
+- Pipes and hoppers of other mods can put food on Stoves and take it off. ([#19](https://github.com/MarrowMC/farmersdelight/pull/19))
 
 **Full Changelog**: https://github.com/MarrowMC/farmersdelight/compare/v0.0.4...v0.0.5
 
