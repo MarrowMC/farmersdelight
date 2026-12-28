@@ -2,6 +2,16 @@
 
 All notable changes to the unofficial Marrow port of Farmer's Delight are recorded here.
 
+## 2026-12-28 v0.0.5
+
+Bug fix update for standalone vanilla Minecraft `26.4.1`. Built and verified against Marrow `v0.3.20` (`SDK_SCHEMA_HASH=0x8EB14795D22B66C3`, `sdk: "^0.3.9"`).
+
+### Highlights
+
+- Rice and Sandy Shrubs can be planted on grass again, and Mushroom Colonies on mud and moss. ([#16](https://github.com/MarrowMC/farmersdelight/pull/16))
+
+**Full Changelog**: https://github.com/MarrowMC/farmersdelight/compare/v0.0.4...v0.0.5
+
 ## 2026-12-27 v0.0.4
 
 Addon support and compatibility update for standalone vanilla Minecraft `26.4.1`. Built and verified against Marrow `v0.3.18` (`3462ed65`, `SDK_SCHEMA_HASH=0x9EF6883C411F7AA9`, `sdk: "^0.3.9"`).
