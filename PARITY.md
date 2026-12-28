@@ -35,7 +35,7 @@
 | 11. Networking | 2 upstream + container sync | `FdC2s` (4) + `FdS2c` (2) | `done` |
 | 12. Visuals & rendering | 5 BER + 1 BEWLR + models | `Gpu.world_item_draw` (Stove, Cutting Board, Skillet, held Skillet + flip) + `skillet_cooking` + `26.4.1` signs | `done` |
 | 13. Audio | 20 events, 14 `.ogg` | 20 `SoundDef` + `sounds.json` + 14 `.ogg` (verified via `--audio-wav`) | `done` |
-| 14. Localization | 45 lang files | 45 lang files (0 em dashes; `rice` uses `MITX_FLAG_USE_ITEM_DESC_PREFIX`) | `done` |
+| 14. Localization | 46 lang files | 46 lang files (45 from `v1.3.4` + `ry_ua.json` from `1.21` `a961cef3`; 0 em dashes; `rice` uses `MITX_FLAG_USE_ITEM_DESC_PREFIX`) | `done` |
 | 15. Cross-mod interop | `PortBus`, `JEI`, hoppers, comparators, dispensers, AppleSkin | Dynamic `.PortIo` (6-face), `MRC2` (304), `BLK_HAS_COMPARATOR`, `BEV_DISPENSE`, AppleSkin co-load | `done` |
 
 ## Verification Receipts (`snap-aa2a399d`)
@@ -58,6 +58,7 @@
 - **Clean-room GUI assets:** 10 vanilla-derived GUI PNGs (`cooking_pot.png`, `fd_icons.png`, `jei/*`, `emi/*`, `sprites/recipe_book/*`) were excluded and rebuilt with native `kit_vanilla` 9-slice bevels and clean-room `9x9` pixel-aligned HUD icons.
 - **Minor `26.4.1` vanilla-interop notes (P2):**
   - **Rope bell ringing:** Right-clicking a rope plays `minecraft:block.bell.use` at an attached `minecraft:bell` up to 24 blocks above; it does not yet swing the bell block entity or alert villagers because Marrow has no `BellBlock.attemptToRing` opcode yet.
-  - **Rope fence connection:** `rope_fence` uses `BLOCK_BASE_FLAG_NO_DEFAULT_TAGS` and omits `#minecraft:wooden_fences`, so it does not connect to wooden fences; it still connects to `nether_brick_fence` through `#minecraft:fences`.
-  - **Farmer villager POI & dedicated-server item defaults:** Vanilla `SecondaryPoiSensor` does not yet scan `rich_soil_farmland` as a secondary POI, and `item_set_default_components` (stackable soups and Rabbit Stew buff) mutates the server JVM registry (shared in singleplayer; dedicated-server S2C sync is a future Marrow core enhancement).
+  - **Rope fence connection:** `rope_fence` uses `BLOCK_BASE_FLAG_NO_DEFAULT_TAGS` and intentionally omits `#minecraft:wooden_fences` to match upstream `RopeFenceBlock` (which extends `CrossCollisionBlock` and connects only to `rope_fence`, `rope_fence_gate`, and sturdy faces, never wooden fences; upstream `3ee3e460` likewise adds only `#minecraft:fences` and `#minecraft:fence_gates` item tags). Because Marrow's `BLOCK_BASE_FENCE` (`MarrowFenceBlock`) inherits vanilla `FenceBlock` connectivity without a self-only flag, `rope_fence` still connects to `nether_brick_fence` through `#minecraft:fences`.
+  - **Farmer villager POI:** Vanilla `SecondaryPoiSensor` does not yet scan `rich_soil_farmland` as a secondary POI (no Marrow SDK registration API in `v0.3.22`). (Dedicated-server S2C sync for `item_set_default_components` is resolved in Marrow host via `MBS1_ITEM_DEFAULTS_SET` in `Mc264WorldOps.onAfterServerComponentsReload`.)
+- **Cooking Pot craft statistics:** Taking served meals from the Cooking Pot output slot (pickup, half-pickup, merge, drop, and full or partial shift-click) awards `STAT_ITEM_CRAFTED` for the exact committed count taken, matching upstream `1.21` commit `44d06e4d`.
 - **`Comfort` effect:** Deprecated in upstream `1.3.4` (meals grant `Nourishment`), kept registered with full `on_effect_tick` healing and `HUD_PHASE_POST_HEALTH` overlay.
