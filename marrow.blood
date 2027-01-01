@@ -75,5 +75,6 @@ Mod {
         .CraftEval,
         .BlockEvent,
     ]
+    optional_deps: ["pulse-activity"]
     deps: []
 }

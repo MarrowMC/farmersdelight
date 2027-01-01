@@ -1,0 +1,98 @@
+namespace farmersdelight
+
+// Optional integration with Pulse Activity (`pulse.activity.v1`, MIT License,
+// Copyright (c) FloorIsGround, https://github.com/FloorIsGround/marrow-pulse).
+// Inlined so `package.blood` stays strictly on Marrow SDK packages for standalone
+// `.clot` builds. When `pulse-activity` is not installed on the server,
+// `pulse_register_activity_blocks` is a no-op.
+
+priv const PULSE_ACT_SERVICE: str = "pulse.activity.v1"
+priv const PULSE_ACT_PROTO_VERSION: u16 = 1u16
+priv const PULSE_ACT_OP_REGISTER_CROP: u16 = 2u16
+priv const PULSE_ACT_OP_REGISTER_RT_BLOCK: u16 = 3u16
+priv const PULSE_ACT_RT_MAX_TICKS: u16 = 16u16
+
+/// Encodes a 24-byte `pulse.activity.v1` `OP_REGISTER_CROP` request payload.
+pub fn pulse_encode_register_crop(
+    block_hash: u64,
+    max_age: u16,
+    p_num: u32,
+    p_den: u32,
+    min_light: u8,
+    needs_farmland: bool,
+) -> [u8; 24] {
+    let req: [u8; 24] = [0u8; 24]
+    wire.put_u16_le(mut req, 0u64, PULSE_ACT_PROTO_VERSION)
+    wire.put_u16_le(mut req, 2u64, if needs_farmland { 1u16 } else { 0u16 })
+    wire.put_u64_le(mut req, 4u64, block_hash)
+    wire.put_u16_le(mut req, 12u64, max_age)
+    req[14u64] = min_light
+    req[15u64] = 0u8
+    wire.put_u32_le(mut req, 16u64, p_num)
+    wire.put_u32_le(mut req, 20u64, p_den)
+    req
+}
+
+/// Encodes a 16-byte `pulse.activity.v1` `OP_REGISTER_RT_BLOCK` request payload.
+pub fn pulse_encode_register_rt_block(block_hash: u64, max_ticks_per_reload: u16) -> [u8; 16] {
+    let req: [u8; 16] = [0u8; 16]
+    wire.put_u16_le(mut req, 0u64, PULSE_ACT_PROTO_VERSION)
+    wire.put_u16_le(mut req, 2u64, max_ticks_per_reload)
+    wire.put_u64_le(mut req, 4u64, block_hash)
+    wire.put_u32_le(mut req, 12u64, 0u32)
+    req
+}
+
+priv fn pulse_send_crop(svc: u64, path: view str, max_age: u16) -> bool needs { marrow.Core } {
+    // Matches `ft_handle_random_tick`: light >= 9, p = 1/5 per random tick.
+    // `needs_farmland = false` so crops on both vanilla farmland and `rich_soil_farmland` advance.
+    let req: [u8; 24] = pulse_encode_register_crop(fd_hash(path), max_age, 1u32, 5u32, 9u8, false)
+    let resp: [u8; 4] = [0u8; 4]
+    let n: i64 = marrow.Core.service_call(svc, PULSE_ACT_OP_REGISTER_CROP, req, mut resp)
+    n >= 4i64 && wire.get_u16_le(resp, 0u64) == PULSE_ACT_PROTO_VERSION && wire.get_u16_le(resp, 2u64) == 0u16
+}
+
+priv fn pulse_send_rt_block(svc: u64, path: view str, max_ticks: u16) -> bool needs { marrow.Core } {
+    let req: [u8; 16] = pulse_encode_register_rt_block(fd_hash(path), max_ticks)
+    let resp: [u8; 4] = [0u8; 4]
+    let n: i64 = marrow.Core.service_call(svc, PULSE_ACT_OP_REGISTER_RT_BLOCK, req, mut resp)
+    n >= 4i64 && wire.get_u16_le(resp, 0u64) == PULSE_ACT_PROTO_VERSION && wire.get_u16_le(resp, 2u64) == 0u16
+}
+
+/// Registers Farmer's Delight crops and random-tick soil/colony blocks with `pulse-activity`
+/// if present on the server. Returns the number of accepted registrations (`0` when absent).
+pub fn pulse_register_activity_blocks() -> u32 needs { marrow.Core } {
+    let svc: u64 = marrow.service_hash(PULSE_ACT_SERVICE)
+    if !marrow.Core.service_exists(svc) {
+        return 0u32
+    }
+    let ok: u32 = 0u32
+
+    // Pure age-property crops (`light >= 9`, `p = 1/5`): fast O(1) Binomial catch-up.
+    if pulse_send_crop(svc, "cabbages", 7u16) { ok += 1u32 }
+    if pulse_send_crop(svc, "onions", 7u16) { ok += 1u32 }
+    if pulse_send_crop(svc, "rice_panicles", 3u16) { ok += 1u32 }
+    if pulse_send_crop(svc, "tomatoes_on_rope", 3u16) { ok += 1u32 }
+
+    // Custom random-tick logic blocks dispatched through native `BEV_RANDOM_TICK`:
+    // multi-block transitions (budding_tomatoes/tomatoes/rice), dark-light colonies (light <= 12),
+    // and soil/compost conversion & boost rules.
+    let rt_paths: [str; 8] = [
+        "budding_tomatoes",
+        "tomatoes",
+        "rice",
+        "brown_mushroom_colony",
+        "red_mushroom_colony",
+        "organic_compost",
+        "rich_soil",
+        "rich_soil_farmland",
+    ]
+    let i: u64 = 0u64
+    while i < rt_paths.len() {
+        if pulse_send_rt_block(svc, rt_paths[i], PULSE_ACT_RT_MAX_TICKS) {
+            ok += 1u32
+        }
+        i += 1u64
+    }
+    ok
+}
