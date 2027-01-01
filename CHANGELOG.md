@@ -2,6 +2,14 @@
 
 All notable changes to the unofficial Marrow port of Farmer's Delight are recorded here.
 
+## 2027-01-01 v0.0.6
+
+### Highlights
+
+- Crops, mushroom colonies, organic compost and rich soil catch up on growth when their area loads again, if the server also runs the optional [Pulse Activity](https://github.com/FloorIsGround/marrow-pulse) mod. Without it nothing changes. Thanks @FloorIsGround. ([#25](https://github.com/MarrowMC/farmersdelight/pull/25))
+
+**Full Changelog**: https://github.com/MarrowMC/farmersdelight/compare/v0.0.5...v0.0.6
+
 ## 2026-12-28 v0.0.5
 
 Bug fix update for standalone vanilla Minecraft `26.4.1`. Built and verified against Marrow `v0.3.20` (`SDK_SCHEMA_HASH=0x8EB14795D22B66C3`, `sdk: "^0.3.9"`).
