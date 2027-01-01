@@ -2100,3 +2100,65 @@ test "issue_21_cooking_pot_output_awards_stat_item_crafted" {
         on_shutdown()
     }
 }
+
+test "pulse_activity_optional_registration" {
+    // 1. Absent `pulse.activity.v1` service is a clean no-op (including through `on_init`).
+    let sim_absent = marrow.sim_new()
+    defer marrow.sim_close(move sim_absent)
+    provide { marrow.SimHost(sim_absent) } {
+        assert pulse_register_activity_blocks() == 0u32
+        on_init()
+        on_shutdown()
+    }
+
+    // 2. Present `pulse.activity.v1` service returning non-OK status fails cleanly without trapping.
+    let sim_err = marrow.sim_new()
+    defer marrow.sim_close(move sim_err)
+    let svc: u64 = marrow.service_hash("pulse.activity.v1")
+    let err_resp: [u8; 4] = [1u8, 0u8, 4u8, 0u8]
+    marrow.sim_register_service_reply(sim_err, svc, 2u16, err_resp)
+    marrow.sim_register_service_reply(sim_err, svc, 3u16, err_resp)
+    provide { marrow.SimHost(sim_err) } {
+        assert pulse_register_activity_blocks() == 0u32
+    }
+
+    // 3. Present `pulse.activity.v1` service receives exact-byte crop and random-tick registrations.
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let ok_resp: [u8; 4] = [1u8, 0u8, 0u8, 0u8]
+    let crops: [(str, u16); 4] = [
+        ("cabbages", 7u16),
+        ("onions", 7u16),
+        ("rice_panicles", 3u16),
+        ("tomatoes_on_rope", 3u16),
+    ]
+    let ci: u64 = 0u64
+    while ci < crops.len() {
+        let (path, max_age) = crops[ci]
+        let req: [u8; 24] = pulse_encode_register_crop(fd_hash(path), max_age, 1u32, 5u32, 9u8, false)
+        assert marrow.sim_register_service_reply_for_request(sim, svc, 2u16, req, ok_resp)
+        ci += 1u64
+    }
+    let rt_paths: [str; 8] = [
+        "budding_tomatoes",
+        "tomatoes",
+        "rice",
+        "brown_mushroom_colony",
+        "red_mushroom_colony",
+        "organic_compost",
+        "rich_soil",
+        "rich_soil_farmland",
+    ]
+    let ri: u64 = 0u64
+    while ri < rt_paths.len() {
+        let req: [u8; 16] = pulse_encode_register_rt_block(fd_hash(rt_paths[ri]), 16u16)
+        assert marrow.sim_register_service_reply_for_request(sim, svc, 3u16, req, ok_resp)
+        ri += 1u64
+    }
+
+    provide { marrow.SimHost(sim) } {
+        assert pulse_register_activity_blocks() == 12u32
+        on_init()
+        on_shutdown()
+    }
+}

@@ -1695,6 +1695,7 @@ pub fn on_init() needs { marrow.Core, marrow.Save, marrow.Data } {
         }
         sl[0u64].cfg = load_fd_config()
         sl[0u64].initialized = true
+        let _: u32 = pulse_register_activity_blocks()
         marrow.Core.log(
             marrow.LogLevel.Info,
             "farmersdelight: init ready (blocks=${FD_BLOCK_COUNT}, items=${FD_ITEM_COUNT}, cooking=${sl[0u64].rb.cooking.len()}, cutting=${sl[0u64].rb.cutting.len()})",
