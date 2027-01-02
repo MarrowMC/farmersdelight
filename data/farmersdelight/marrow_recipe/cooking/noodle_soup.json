@@ -1,23 +1,30 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:foods/pasta"
+      "tag": "c:foods/pasta",
+      "count": 1
     },
     {
-      "tag": "c:eggs"
+      "tag": "c:eggs",
+      "count": 1
     },
     {
-      "item": "minecraft:dried_kelp"
+      "item": "minecraft:dried_kelp",
+      "count": 1
     },
     {
-      "tag": "c:foods/raw_pork"
+      "tag": "c:foods/raw_pork",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:noodle_soup"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:noodle_soup",
+      "count": 1
+    }
+  ]
 }

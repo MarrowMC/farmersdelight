@@ -1,32 +1,25 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "farmersdelight:wild_potatoes"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 1,
-        "id": "minecraft:potato"
-      }
+      "item": "farmersdelight:wild_potatoes",
+      "count": 1
     },
     {
-      "chance": 0.5,
-      "item": {
-        "count": 2,
-        "id": "minecraft:purple_dye"
-      }
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "tool": [
+  "outputs": [
     {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "minecraft:potato",
+      "count": 1
     },
     {
-      "tag": "c:tools/knife"
+      "item": "minecraft:purple_dye",
+      "count": 2,
+      "chance": 0.5
     }
   ]
 }

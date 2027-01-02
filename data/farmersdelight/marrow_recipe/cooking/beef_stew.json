@@ -1,20 +1,26 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:foods/raw_beef"
+      "tag": "c:foods/raw_beef",
+      "count": 1
     },
     {
-      "tag": "c:crops/carrot"
+      "tag": "c:crops/carrot",
+      "count": 1
     },
     {
-      "tag": "c:crops/potato"
+      "tag": "c:crops/potato",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:beef_stew"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:beef_stew",
+      "count": 1
+    }
+  ]
 }

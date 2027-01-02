@@ -1,23 +1,24 @@
 {
   "type": "farmersdelight:cooking",
-  "container": {
-    "count": 1,
-    "id": "minecraft:bowl"
-  },
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:crops/potato"
+      "tag": "c:crops/potato",
+      "count": 1
     },
     {
-      "item": "minecraft:rabbit"
+      "item": "minecraft:rabbit",
+      "count": 1
     },
     {
-      "tag": "c:crops/carrot"
+      "tag": "c:crops/carrot",
+      "count": 1
     },
     {
-      "type": "neoforge:compound",
-      "children": [
+      "count": 1,
+      "alternatives": [
         {
           "item": "minecraft:brown_mushroom"
         },
@@ -25,11 +26,16 @@
           "item": "minecraft:red_mushroom"
         }
       ]
+    },
+    {
+      "item": "minecraft:bowl",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "minecraft:rabbit_stew"
-  }
+  "outputs": [
+    {
+      "item": "minecraft:rabbit_stew",
+      "count": 1
+    }
+  ]
 }

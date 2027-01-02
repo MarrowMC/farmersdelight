@@ -1,19 +1,23 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "inputs": [
     {
-      "tag": "c:foods/dough"
+      "tag": "c:foods/dough",
+      "count": 1
     },
     {
-      "tag": "c:crops/cabbage"
+      "tag": "c:crops/cabbage",
+      "count": 1
     },
     {
-      "tag": "c:crops/onion"
+      "tag": "c:crops/onion",
+      "count": 1
     },
     {
-      "type": "neoforge:compound",
-      "children": [
+      "count": 1,
+      "alternatives": [
         {
           "tag": "c:foods/raw_chicken"
         },
@@ -29,8 +33,10 @@
       ]
     }
   ],
-  "result": {
-    "count": 2,
-    "id": "farmersdelight:dumplings"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:dumplings",
+      "count": 2
+    }
+  ]
 }

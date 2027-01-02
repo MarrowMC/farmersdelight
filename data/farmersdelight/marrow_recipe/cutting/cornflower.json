@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:cornflower"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 2,
-        "id": "minecraft:blue_dye"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "minecraft:cornflower",
+      "count": 1
     },
     {
-      "tag": "c:tools/knife"
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:blue_dye",
+      "count": 2
     }
   ]
 }

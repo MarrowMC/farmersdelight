@@ -1,34 +1,27 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:hopper_minecart"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 1,
-        "id": "minecraft:minecart"
-      }
+      "item": "minecraft:hopper_minecart",
+      "count": 1
     },
     {
-      "item": {
-        "count": 1,
-        "id": "minecraft:hopper"
-      }
+      "tag": "minecraft:hoes",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:minecart",
+      "count": 1
+    },
+    {
+      "item": "minecraft:hopper",
+      "count": 1
     }
   ],
   "sound": {
     "sound_id": "minecraft:block.metal.break"
-  },
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "hoe_dig"
-    },
-    {
-      "tag": "minecraft:hoes"
-    }
-  ]
+  }
 }

@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:quartz_block"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 4,
-        "id": "minecraft:quartz"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "pickaxe_dig"
+      "item": "minecraft:quartz_block",
+      "count": 1
     },
     {
-      "tag": "minecraft:pickaxes"
+      "tag": "minecraft:pickaxes",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:quartz",
+      "count": 4
     }
   ]
 }

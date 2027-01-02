@@ -1,32 +1,25 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:saddle"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 2,
-        "id": "minecraft:leather"
-      }
+      "item": "minecraft:saddle",
+      "count": 1
     },
     {
-      "chance": 0.5,
-      "item": {
-        "count": 2,
-        "id": "minecraft:iron_nugget"
-      }
+      "tag": "c:tools/shear",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "tool": [
+  "outputs": [
     {
-      "type": "farmersdelight:item_ability",
-      "action": "shears_dig"
+      "item": "minecraft:leather",
+      "count": 2
     },
     {
-      "tag": "c:tools/shear"
+      "item": "minecraft:iron_nugget",
+      "count": 2,
+      "chance": 0.5
     }
   ]
 }

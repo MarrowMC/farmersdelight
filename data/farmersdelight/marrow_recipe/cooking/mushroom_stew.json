@@ -1,21 +1,26 @@
 {
   "type": "farmersdelight:cooking",
-  "container": {
-    "count": 1,
-    "id": "minecraft:bowl"
-  },
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "item": "minecraft:brown_mushroom"
+      "item": "minecraft:brown_mushroom",
+      "count": 1
     },
     {
-      "item": "minecraft:red_mushroom"
+      "item": "minecraft:red_mushroom",
+      "count": 1
+    },
+    {
+      "item": "minecraft:bowl",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "minecraft:mushroom_stew"
-  }
+  "outputs": [
+    {
+      "item": "minecraft:mushroom_stew",
+      "count": 1
+    }
+  ]
 }

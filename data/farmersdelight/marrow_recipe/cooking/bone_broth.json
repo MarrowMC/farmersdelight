@@ -1,13 +1,16 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 0.35,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:bones"
+      "tag": "c:bones",
+      "count": 1
     },
     {
-      "type": "neoforge:compound",
-      "children": [
+      "count": 1,
+      "alternatives": [
         {
           "item": "minecraft:glow_berries"
         },
@@ -23,9 +26,10 @@
       ]
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:bone_broth"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:bone_broth",
+      "count": 1
+    }
+  ]
 }

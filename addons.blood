@@ -41,6 +41,26 @@ priv fn ad_field_str(cur: std.json.Cursor, key: str) -> str {
     if ad_field(cur, key) is .Some(v) { ad_str(v) } else { "" }
 }
 
+priv fn ad_field_bool(cur: std.json.Cursor, key: str) -> bool {
+    let .Some(v) = ad_field(cur, key) else { return false }
+    let k: std.json.Kind = try { v.kind()? } catch { std.json.Bad { .. } => return false }
+    if !(k is .Bool) { return false }
+    try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+}
+
+priv fn ad_first_result_id(root: std.json.Cursor) -> str {
+    let r_opt: Option<std.json.Cursor> = match ad_field(root, "outputs") {
+        .Some(o) => .Some(o),
+        .None => ad_field(root, "result"),
+    }
+    let .Some(r) = r_opt else { return "" }
+    if !ad_is_array(r) {
+        return ad_item_id(r)
+    }
+    let els: std.json.Cursor = r
+    if ad_next(mut els) is .Some(el) { ad_item_id(el) } else { "" }
+}
+
 /// Item id of `"id"`, `{"id": ..}`, `{"item": "id"}` or `{"item": {"id": ..}}`, else `""`.
 priv fn ad_item_id(cur: std.json.Cursor) -> str {
     let s: str = ad_str(cur)
@@ -162,6 +182,9 @@ priv fn ad_expand(mut cat: FdCatalog, mut pool: Vec<u64>, cur: std.json.Cursor, 
         ad_push_tag(mut pool, tag)
         return true
     }
+    if ad_field(cur, "alternatives") is .Some(alts) {
+        return ad_expand(mut cat, mut pool, alts, depth + 1u64)
+    }
     // `neoforge:compound` lists its alternatives in `children` (do not treat `intersection` as a union).
     if ad_field(cur, "children") is .Some(children) {
         let kind: str = ad_field_str(cur, "type")
@@ -209,6 +232,17 @@ priv fn ad_tool(cat: FdCatalog, cur: std.json.Cursor) -> u8 {
         }
         return TOOL_NONE
     }
+    if ad_field(cur, "alternatives") is .Some(alts) {
+        if ad_is_array(alts) {
+            let ait: std.json.Cursor = alts
+            while ad_next(mut ait) is .Some(el) {
+                let k: u8 = if ad_is_array(el) { TOOL_NONE } else { ad_tool(cat, el) }
+                if k != TOOL_NONE {
+                    return k
+                }
+            }
+        }
+    }
     let action: str = ad_field_str(cur, "action")
     let a: [u8] = action
     if std.bytes.starts_with(a, "knife_") {
@@ -250,14 +284,18 @@ priv fn ad_cooking(
     if rb.cooking.len() >= FD_MAX_COOKING_RECIPES {
         return "too many cooking recipes"
     }
-    let .Some(result) = ad_field(root, "result") else { return "no result" }
-    let result_id: str = ad_item_id(result)
+    let result_id: str = ad_first_result_id(root)
+    if result_id.is_empty() { return "no result" }
     let out: Option<datapack.RecipeOutput> = datapack.mrcp2_output_at(raw, rec.out_off)
     let .Some(o) = out else { return "no result" }
-    if result_id.is_empty() || rec.out_len != 1u8 || o.kind != 0u8 || o.id_hash == 0u64 || o.count == 0u32 {
+    if rec.out_len != 1u8 || o.kind != 0u8 || o.id_hash == 0u64 || o.count == 0u32 {
         return "no single item result"
     }
-    let .Some(list) = ad_field(root, "ingredients") else { return "no ingredients" }
+    let list_opt: Option<std.json.Cursor> = match ad_field(root, "inputs") {
+        .Some(v) => .Some(v),
+        .None => ad_field(root, "ingredients"),
+    }
+    let .Some(list) = list_opt else { return "no ingredients" }
     let pool_start: u64 = rb.item_pool.len()
     let ings: [IngSpan; 6] = [rb_empty_span(); 6]
     let n: u64 = 0u64
@@ -315,7 +353,11 @@ priv fn ad_cutting(
     if rb.cutting.len() >= FD_MAX_CUTTING_RECIPES {
         return "too many cutting recipes"
     }
-    let .Some(result) = ad_field(root, "result") else { return "no result" }
+    let res_opt: Option<std.json.Cursor> = match ad_field(root, "outputs") {
+        .Some(v) => .Some(v),
+        .None => ad_field(root, "result"),
+    }
+    let .Some(result) = res_opt else { return "no result" }
     if rec.out_len == 0u8 || rec.out_len > 4u8 {
         return "needs 1 to 4 results"
     }
@@ -347,23 +389,63 @@ priv fn ad_cutting(
         }
         k += 1u64
     }
-    let .Some(tool) = ad_field(root, "tool") else { return "no tool" }
-    let tool_kind: u8 = ad_tool(cat, tool)
+    let tool_kind: u8 = TOOL_NONE
+    let off: u64 = rb.item_pool.len()
+    let saw_input: bool = false
+    if ad_field(root, "inputs") is .Some(in_list) {
+        let saw_tool: bool = false
+        let iit: std.json.Cursor = in_list
+        while ad_next(mut iit) is .Some(el) {
+            if ad_field_bool(el, "catalyst") {
+                saw_tool = true
+                if tool_kind == TOOL_NONE {
+                    tool_kind = ad_tool(cat, el)
+                }
+            } else if saw_input {
+                rb.item_pool.truncate(off)
+                return "more than 1 ingredient"
+            } else {
+                saw_input = true
+                if !ad_expand(mut cat, mut rb.item_pool, el, 0u64) {
+                    rb.item_pool.truncate(off)
+                    return "unknown ingredient"
+                }
+            }
+        }
+        if !saw_tool {
+            let .Some(tool) = ad_field(root, "tool") else {
+                rb.item_pool.truncate(off)
+                return "no tool"
+            }
+            tool_kind = ad_tool(cat, tool)
+        }
+    } else {
+        let .Some(tool) = ad_field(root, "tool") else { return "no tool" }
+        tool_kind = ad_tool(cat, tool)
+        if tool_kind == TOOL_NONE {
+            return "unknown tool"
+        }
+        let .Some(list) = ad_field(root, "ingredients") else { return "no ingredient" }
+        let probe: std.json.Cursor = list
+        let _ = ad_next(mut probe)
+        if ad_next(mut probe) is .Some(_) {
+            return "more than 1 ingredient"
+        }
+        let it: std.json.Cursor = list
+        let .Some(first) = ad_next(mut it) else { return "no ingredient" }
+        saw_input = true
+        if !ad_expand(mut cat, mut rb.item_pool, first, 0u64) {
+            rb.item_pool.truncate(off)
+            return "unknown ingredient"
+        }
+    }
     if tool_kind == TOOL_NONE {
+        rb.item_pool.truncate(off)
         return "unknown tool"
     }
-    let .Some(list) = ad_field(root, "ingredients") else { return "no ingredient" }
-    let probe: std.json.Cursor = list
-    let _ = ad_next(mut probe)
-    if ad_next(mut probe) is .Some(_) {
-        return "more than 1 ingredient"
-    }
-    let it: std.json.Cursor = list
-    let .Some(first) = ad_next(mut it) else { return "no ingredient" }
-    let off: u64 = rb.item_pool.len()
-    if !ad_expand(mut cat, mut rb.item_pool, first, 0u64) {
+    if !saw_input {
         rb.item_pool.truncate(off)
-        return "unknown ingredient"
+        return "no ingredient"
     }
     let sound: str = if ad_field(root, "sound") is .Some(s) {
         let flat: str = ad_str(s)
@@ -415,12 +497,7 @@ priv fn ad_recipes(mut cat: FdCatalog, mut rb: FdRecipeBook, raw: [u8], own: Set
         }
         if !why.is_empty() {
             // The graph keeps only id hashes, so the result is what names the recipe.
-            let result: str = if ad_field(root, "result") is .Some(r) {
-                let els: std.json.Cursor = r
-                if !ad_is_array(r) { ad_item_id(r) } else if ad_next(mut els) is .Some(el) { ad_item_id(el) } else { "" }
-            } else {
-                ""
-            }
+            let result: str = ad_first_result_id(root)
             marrow.Core.log(
                 marrow.LogLevel.Warn,
                 "farmersdelight: skipped ${kind} recipe ${rec.recipe_id_hash} (result '${result}'): ${why}",

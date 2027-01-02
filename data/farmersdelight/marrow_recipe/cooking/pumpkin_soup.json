@@ -1,23 +1,30 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "item": "farmersdelight:pumpkin_slice"
+      "item": "farmersdelight:pumpkin_slice",
+      "count": 1
     },
     {
-      "tag": "c:foods/leafy_green"
+      "tag": "c:foods/leafy_green",
+      "count": 1
     },
     {
-      "tag": "c:foods/raw_pork"
+      "tag": "c:foods/raw_pork",
+      "count": 1
     },
     {
-      "tag": "c:drinks/milk"
+      "tag": "c:drinks/milk",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:pumpkin_soup"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:pumpkin_soup",
+      "count": 1
+    }
+  ]
 }

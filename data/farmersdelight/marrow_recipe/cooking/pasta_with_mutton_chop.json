@@ -1,20 +1,26 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:foods/raw_mutton"
+      "tag": "c:foods/raw_mutton",
+      "count": 1
     },
     {
-      "tag": "c:foods/pasta"
+      "tag": "c:foods/pasta",
+      "count": 1
     },
     {
-      "item": "farmersdelight:tomato_sauce"
+      "item": "farmersdelight:tomato_sauce",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:pasta_with_mutton_chop"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:pasta_with_mutton_chop",
+      "count": 1
+    }
+  ]
 }

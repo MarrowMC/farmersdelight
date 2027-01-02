@@ -1,23 +1,30 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:foods/raw_cod"
+      "tag": "c:foods/raw_cod",
+      "count": 1
     },
     {
-      "tag": "c:crops/potato"
+      "tag": "c:crops/potato",
+      "count": 1
     },
     {
-      "tag": "c:eggs"
+      "tag": "c:eggs",
+      "count": 1
     },
     {
-      "tag": "c:crops/tomato"
+      "tag": "c:crops/tomato",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:baked_cod_stew"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:baked_cod_stew",
+      "count": 1
+    }
+  ]
 }

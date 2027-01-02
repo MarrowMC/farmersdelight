@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:clay"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 4,
-        "id": "minecraft:clay_ball"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "shovel_dig"
+      "item": "minecraft:clay",
+      "count": 1
     },
     {
-      "tag": "minecraft:shovels"
+      "tag": "minecraft:shovels",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:clay_ball",
+      "count": 4
     }
   ]
 }

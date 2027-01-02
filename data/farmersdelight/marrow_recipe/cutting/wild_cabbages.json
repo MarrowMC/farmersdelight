@@ -1,32 +1,25 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "farmersdelight:wild_cabbages"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 1,
-        "id": "farmersdelight:cabbage_seeds"
-      }
+      "item": "farmersdelight:wild_cabbages",
+      "count": 1
     },
     {
-      "chance": 0.5,
-      "item": {
-        "count": 2,
-        "id": "minecraft:yellow_dye"
-      }
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "tool": [
+  "outputs": [
     {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "farmersdelight:cabbage_seeds",
+      "count": 1
     },
     {
-      "tag": "c:tools/knife"
+      "item": "minecraft:yellow_dye",
+      "count": 2,
+      "chance": 0.5
     }
   ]
 }

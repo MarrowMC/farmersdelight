@@ -1,38 +1,29 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "farmersdelight:wild_onions"
+      "item": "farmersdelight:wild_onions",
+      "count": 1
+    },
+    {
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "result": [
+  "outputs": [
     {
-      "item": {
-        "count": 1,
-        "id": "farmersdelight:onion"
-      }
+      "item": "farmersdelight:onion",
+      "count": 1
     },
     {
-      "item": {
-        "count": 2,
-        "id": "minecraft:magenta_dye"
-      }
+      "item": "minecraft:magenta_dye",
+      "count": 2
     },
     {
-      "chance": 0.1,
-      "item": {
-        "count": 1,
-        "id": "minecraft:lime_dye"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
-    },
-    {
-      "tag": "c:tools/knife"
+      "item": "minecraft:lime_dye",
+      "count": 1,
+      "chance": 0.1
     }
   ]
 }

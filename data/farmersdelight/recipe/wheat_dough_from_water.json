@@ -1,4 +1,17 @@
 {
   "type": "marrow:custom_crafting",
-  "id": "farmersdelight:wheat_dough_from_water"
+  "id": "farmersdelight:wheat_dough_from_water",
+  "category": "misc",
+  "group": "fd_dough",
+  "pattern": [
+    "WB"
+  ],
+  "key": {
+    "W": "minecraft:wheat",
+    "B": "minecraft:water_bucket"
+  },
+  "result": {
+    "id": "farmersdelight:wheat_dough",
+    "count": 1
+  }
 }
