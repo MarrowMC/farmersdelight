@@ -1,32 +1,25 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:gravel"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 1,
-        "id": "minecraft:gravel"
-      }
+      "item": "minecraft:gravel",
+      "count": 1
     },
     {
-      "chance": 0.1,
-      "item": {
-        "count": 1,
-        "id": "minecraft:flint"
-      }
+      "tag": "minecraft:shovels",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "tool": [
+  "outputs": [
     {
-      "type": "farmersdelight:item_ability",
-      "action": "shovel_dig"
+      "item": "minecraft:gravel",
+      "count": 1
     },
     {
-      "tag": "minecraft:shovels"
+      "item": "minecraft:flint",
+      "count": 1,
+      "chance": 0.1
     }
   ]
 }

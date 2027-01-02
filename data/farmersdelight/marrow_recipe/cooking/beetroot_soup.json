@@ -1,24 +1,30 @@
 {
   "type": "farmersdelight:cooking",
-  "container": {
-    "count": 1,
-    "id": "minecraft:bowl"
-  },
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:crops/beetroot"
+      "tag": "c:crops/beetroot",
+      "count": 1
     },
     {
-      "tag": "c:crops/beetroot"
+      "tag": "c:crops/beetroot",
+      "count": 1
     },
     {
-      "tag": "c:crops/beetroot"
+      "tag": "c:crops/beetroot",
+      "count": 1
+    },
+    {
+      "item": "minecraft:bowl",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "minecraft:beetroot_soup"
-  }
+  "outputs": [
+    {
+      "item": "minecraft:beetroot_soup",
+      "count": 1
+    }
+  ]
 }

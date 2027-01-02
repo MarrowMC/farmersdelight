@@ -1,39 +1,30 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "farmersdelight:wild_tomatoes"
+      "item": "farmersdelight:wild_tomatoes",
+      "count": 1
+    },
+    {
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "result": [
+  "outputs": [
     {
-      "item": {
-        "count": 1,
-        "id": "farmersdelight:tomato_seeds"
-      }
+      "item": "farmersdelight:tomato_seeds",
+      "count": 1
     },
     {
-      "chance": 0.2,
-      "item": {
-        "count": 1,
-        "id": "farmersdelight:tomato"
-      }
+      "item": "farmersdelight:tomato",
+      "count": 1,
+      "chance": 0.2
     },
     {
-      "chance": 0.1,
-      "item": {
-        "count": 1,
-        "id": "minecraft:green_dye"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
-    },
-    {
-      "tag": "c:tools/knife"
+      "item": "minecraft:green_dye",
+      "count": 1,
+      "chance": 0.1
     }
   ]
 }

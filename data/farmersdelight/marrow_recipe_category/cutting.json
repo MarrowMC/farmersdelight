@@ -1,0 +1,11 @@
+{
+  "id": "farmersdelight:cutting",
+  "title_key": "block.farmersdelight.cutting_board",
+  "title": "Cutting Board",
+  "icon": "farmersdelight:cutting_board",
+  "workstations": [
+    "farmersdelight:cutting_board"
+  ],
+  "layout": "processing",
+  "sort_order": 10
+}

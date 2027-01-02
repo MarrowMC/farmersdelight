@@ -2278,3 +2278,61 @@ test "simhost_worldgen_heightmap_rarity_and_cached_wild_crops" {
     }
     marrow.sim_close(move sim)
 }
+test "canonical_marrow_recipe_and_mrcc_categories_compile_and_load" {
+    let rc: datapack.RecipeCompiler = datapack.RecipeCompiler.new(wire.MC_26_4_1)
+    let warnings: Vec<str> = Vec.new<str>()
+    let none: [u64; 0] = []
+    let mtag: [u8; 0] = []
+
+    let cat_cut: str = r#"{"id":"farmersdelight:cutting","title_key":"block.farmersdelight.cutting_board","title":"Cutting Board","icon":"farmersdelight:cutting_board","workstations":["farmersdelight:cutting_board"],"layout":"processing","sort_order":10}"#
+    let cat_cook: str = r#"{"id":"farmersdelight:cooking","title_key":"block.farmersdelight.cooking_pot","title":"Cooking Pot","icon":"farmersdelight:cooking_pot","workstations":["farmersdelight:cooking_pot"],"layout":"processing","sort_order":20}"#
+    assert rc.add_category_json("farmersdelight:cutting", cat_cut, mut warnings)
+    assert rc.add_category_json("farmersdelight:cooking", cat_cook, mut warnings)
+
+    let j_cut: str = r#"{"type":"farmersdelight:cutting","inputs":[{"count":1,"alternatives":[{"item":"minecraft:bread"},{"item":"minecraft:cookie"}]},{"tag":"c:tools/knife","count":1,"catalyst":true}],"outputs":[{"item":"addon:slice","count":4},{"item":"addon:crumb","count":1,"chance":0.25}]}"#
+    let j_cook: str = r#"{"type":"farmersdelight:cooking","duration_ticks":100,"experience":0.5,"recipe_book_tab":"meals","inputs":[{"item":"minecraft:carrot","count":1},{"count":1,"alternatives":[{"item":"minecraft:apple"},{"item":"minecraft:potato"}]}],"outputs":[{"item":"addon:stew","count":1}]}"#
+    assert rc.add_json("addon:cutting/canon_bread", j_cut, none, mtag, mut warnings)
+    assert rc.add_json("addon:cooking/canon_stew", j_cook, none, mtag, mut warnings)
+    assert warnings.len() == 0u64
+
+    let raw: Vec<u8> = rc.finish()
+    assert datapack.verify_mrcp2(raw.view_of())
+    let .Ok(view) = craft.MrcpView.open_any(raw.view_of()) else { assert false; return }
+    assert craft.MrcpView.category_count(view) == 2u32
+    let .Some(ci_cut) = craft.MrcpView.find_category(view, raw.view_of(), fd_hash("cutting")) else { assert false; return }
+    let .Some(ci_cook) = craft.MrcpView.find_category(view, raw.view_of(), fd_hash("cooking")) else { assert false; return }
+    assert craft.MrcpView.category_workstation_at(view, raw.view_of(), ci_cut, 0u16) == .Some(fd_hash("cutting_board"))
+    assert craft.MrcpView.category_workstation_at(view, raw.view_of(), ci_cook, 0u16) == .Some(fd_hash("cooking_pot"))
+
+    // Verify ATOM_FLAG_CATALYST on the cutting tool slot and chance_q16 on the bonus output.
+    let saw_cat: bool = false
+    let saw_chance: bool = false
+    let saw_dur: bool = false
+    let ri: u32 = 0u32
+    while ri < craft.MrcpView.recipe_count(view) {
+        let .Some(rec) = craft.MrcpView.recipe_at(view, raw.view_of(), ri) else { assert false; return }
+        if rec.cat_hash == fd_hash("cutting") {
+            let .Some(tool_ing) = craft.MrcpView.ingredient_alt_typed_at(view, raw.view_of(), rec.in_off + 1u32, 0u16) else { assert false; return }
+            saw_cat = (tool_ing.flags & datapack.ATOM_FLAG_CATALYST) != 0u8
+            let .Some(bonus) = craft.MrcpView.output_typed_at(view, raw.view_of(), rec.out_off + 1u32) else { assert false; return }
+            saw_chance = bonus.chance_q16 > 0u16 && bonus.chance_q16 < 65535u16
+        } else if rec.cat_hash == fd_hash("cooking") {
+            saw_dur = rec.duration_ticks == 100u32
+        }
+        ri += 1u32
+    }
+    assert saw_cat && saw_chance && saw_dur
+
+    // Verify addons.blood loads both canonical addon recipes from MRC2 + MRCC.
+    let sim = marrow.sim_new()
+    marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), move raw)
+    let cat: FdCatalog = FdCatalog.new()
+    let rb: FdRecipeBook = FdRecipeBook.new()
+    provide { marrow.SimHost(sim) } {
+        ad_load(mut cat, mut rb)
+    }
+    assert rb.cooking.len() == FD_COOKING_RECIPE_COUNT.to_u64() + 1u64
+    assert rb.cutting.len() == FD_CUTTING_RECIPE_COUNT.to_u64() + 1u64
+    assert match_cutting_recipe(rb, mc_hash("cookie"), TOOL_KNIFE).is_some()
+    marrow.sim_close(move sim)
+}

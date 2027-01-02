@@ -1,31 +1,24 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "farmersdelight:smoked_ham"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 2,
-        "id": "minecraft:cooked_porkchop"
-      }
+      "item": "farmersdelight:smoked_ham",
+      "count": 1
     },
     {
-      "item": {
-        "count": 1,
-        "id": "minecraft:bone"
-      }
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "tool": [
+  "outputs": [
     {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "minecraft:cooked_porkchop",
+      "count": 2
     },
     {
-      "tag": "c:tools/knife"
+      "item": "minecraft:bone",
+      "count": 1
     }
   ]
 }

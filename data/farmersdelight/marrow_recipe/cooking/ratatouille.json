@@ -1,29 +1,30 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:crops/tomato"
+      "tag": "c:crops/tomato",
+      "count": 1
     },
     {
-      "tag": "c:crops/onion"
+      "tag": "c:crops/onion",
+      "count": 1
     },
     {
-      "tag": "c:crops/beetroot"
+      "tag": "c:crops/beetroot",
+      "count": 1
     },
     {
-      "type": "neoforge:difference",
-      "base": {
-        "tag": "c:foods/vegetable"
-      },
-      "subtracted": {
-        "item": "minecraft:melon_slice"
-      }
+      "tag": "c:foods/vegetable",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:ratatouille"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:ratatouille",
+      "count": 1
+    }
+  ]
 }

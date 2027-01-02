@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:orange_tulip"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 2,
-        "id": "minecraft:orange_dye"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "minecraft:orange_tulip",
+      "count": 1
     },
     {
-      "tag": "c:tools/knife"
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:orange_dye",
+      "count": 2
     }
   ]
 }

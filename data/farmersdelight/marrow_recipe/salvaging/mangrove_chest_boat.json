@@ -1,31 +1,24 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:mangrove_chest_boat"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 1,
-        "id": "minecraft:mangrove_boat"
-      }
+      "item": "minecraft:mangrove_chest_boat",
+      "count": 1
     },
     {
-      "item": {
-        "count": 1,
-        "id": "minecraft:chest"
-      }
+      "tag": "minecraft:hoes",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "tool": [
+  "outputs": [
     {
-      "type": "farmersdelight:item_ability",
-      "action": "hoe_dig"
+      "item": "minecraft:mangrove_boat",
+      "count": 1
     },
     {
-      "tag": "minecraft:hoes"
+      "item": "minecraft:chest",
+      "count": 1
     }
   ]
 }

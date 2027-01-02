@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "farmersdelight:kelp_roll"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 3,
-        "id": "farmersdelight:kelp_roll_slice"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "farmersdelight:kelp_roll",
+      "count": 1
     },
     {
-      "tag": "c:tools/knife"
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "farmersdelight:kelp_roll_slice",
+      "count": 3
     }
   ]
 }

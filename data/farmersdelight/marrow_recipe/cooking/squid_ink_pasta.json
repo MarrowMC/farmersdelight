@@ -1,23 +1,30 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:foods/safe_raw_fish"
+      "tag": "c:foods/safe_raw_fish",
+      "count": 1
     },
     {
-      "tag": "c:foods/pasta"
+      "tag": "c:foods/pasta",
+      "count": 1
     },
     {
-      "tag": "c:crops/tomato"
+      "tag": "c:crops/tomato",
+      "count": 1
     },
     {
-      "item": "minecraft:ink_sac"
+      "item": "minecraft:ink_sac",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:squid_ink_pasta"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:squid_ink_pasta",
+      "count": 1
+    }
+  ]
 }

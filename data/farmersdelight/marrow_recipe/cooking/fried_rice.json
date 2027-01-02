@@ -1,23 +1,30 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:crops/rice"
+      "tag": "c:crops/rice",
+      "count": 1
     },
     {
-      "tag": "c:eggs"
+      "tag": "c:eggs",
+      "count": 1
     },
     {
-      "tag": "c:crops/carrot"
+      "tag": "c:crops/carrot",
+      "count": 1
     },
     {
-      "tag": "c:crops/onion"
+      "tag": "c:crops/onion",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:fried_rice"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:fried_rice",
+      "count": 1
+    }
+  ]
 }

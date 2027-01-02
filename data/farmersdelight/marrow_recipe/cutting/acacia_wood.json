@@ -1,34 +1,27 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:acacia_wood"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 1,
-        "id": "minecraft:stripped_acacia_wood"
-      }
+      "item": "minecraft:acacia_wood",
+      "count": 1
     },
     {
-      "item": {
-        "count": 1,
-        "id": "farmersdelight:tree_bark"
-      }
+      "tag": "minecraft:axes",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:stripped_acacia_wood",
+      "count": 1
+    },
+    {
+      "item": "farmersdelight:tree_bark",
+      "count": 1
     }
   ],
   "sound": {
     "sound_id": "minecraft:item.axe.strip"
-  },
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "axe_strip"
-    },
-    {
-      "tag": "minecraft:axes"
-    }
-  ]
+  }
 }

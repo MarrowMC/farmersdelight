@@ -1,4 +1,17 @@
 {
   "type": "marrow:custom_crafting",
-  "id": "farmersdelight:beetroot_crate"
+  "id": "farmersdelight:beetroot_crate",
+  "category": "building",
+  "pattern": [
+    "###",
+    "###",
+    "###"
+  ],
+  "key": {
+    "#": "minecraft:beetroot"
+  },
+  "result": {
+    "id": "farmersdelight:beetroot_crate",
+    "count": 1
+  }
 }

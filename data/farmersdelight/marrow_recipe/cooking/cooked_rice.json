@@ -1,14 +1,17 @@
 {
   "type": "farmersdelight:cooking",
-  "cookingtime": 100,
+  "duration_ticks": 100,
   "experience": 0.35,
-  "ingredients": [
+  "inputs": [
     {
-      "tag": "c:crops/rice"
+      "tag": "c:crops/rice",
+      "count": 1
     }
   ],
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:cooked_rice"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:cooked_rice",
+      "count": 1
+    }
+  ]
 }

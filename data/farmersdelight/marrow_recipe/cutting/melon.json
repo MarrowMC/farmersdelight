@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:melon"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 9,
-        "id": "minecraft:melon_slice"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "minecraft:melon",
+      "count": 1
     },
     {
-      "tag": "c:tools/knife"
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:melon_slice",
+      "count": 9
     }
   ]
 }

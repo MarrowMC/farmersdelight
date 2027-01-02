@@ -1,23 +1,30 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "tag": "c:crops/carrot"
+      "tag": "c:crops/carrot",
+      "count": 1
     },
     {
-      "tag": "c:crops/potato"
+      "tag": "c:crops/potato",
+      "count": 1
     },
     {
-      "tag": "c:crops/beetroot"
+      "tag": "c:crops/beetroot",
+      "count": 1
     },
     {
-      "tag": "c:foods/leafy_green"
+      "tag": "c:foods/leafy_green",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:vegetable_soup"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:vegetable_soup",
+      "count": 1
+    }
+  ]
 }

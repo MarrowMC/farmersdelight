@@ -1,4 +1,17 @@
 {
   "type": "marrow:custom_crafting",
-  "id": "farmersdelight:carrot_crate"
+  "id": "farmersdelight:carrot_crate",
+  "category": "building",
+  "pattern": [
+    "###",
+    "###",
+    "###"
+  ],
+  "key": {
+    "#": "minecraft:carrot"
+  },
+  "result": {
+    "id": "farmersdelight:carrot_crate",
+    "count": 1
+  }
 }

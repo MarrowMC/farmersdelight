@@ -1,23 +1,30 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "drinks",
+  "inputs": [
     {
-      "tag": "c:drinks/milk"
+      "tag": "c:drinks/milk",
+      "count": 1
     },
     {
-      "item": "minecraft:sugar"
+      "item": "minecraft:sugar",
+      "count": 1
     },
     {
-      "item": "minecraft:cocoa_beans"
+      "item": "minecraft:cocoa_beans",
+      "count": 1
     },
     {
-      "item": "minecraft:cocoa_beans"
+      "item": "minecraft:cocoa_beans",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "drinks",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:hot_cocoa"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:hot_cocoa",
+      "count": 1
+    }
+  ]
 }

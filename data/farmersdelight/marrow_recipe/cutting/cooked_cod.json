@@ -1,31 +1,24 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:cooked_cod"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 2,
-        "id": "farmersdelight:cooked_cod_slice"
-      }
+      "item": "minecraft:cooked_cod",
+      "count": 1
     },
     {
-      "item": {
-        "count": 1,
-        "id": "minecraft:bone_meal"
-      }
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "tool": [
+  "outputs": [
     {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "farmersdelight:cooked_cod_slice",
+      "count": 2
     },
     {
-      "tag": "c:tools/knife"
+      "item": "minecraft:bone_meal",
+      "count": 1
     }
   ]
 }

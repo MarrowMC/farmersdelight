@@ -1,31 +1,24 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "farmersdelight:wild_beetroots"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 1,
-        "id": "minecraft:beetroot_seeds"
-      }
+      "item": "farmersdelight:wild_beetroots",
+      "count": 1
     },
     {
-      "item": {
-        "count": 1,
-        "id": "minecraft:red_dye"
-      }
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "tool": [
+  "outputs": [
     {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "minecraft:beetroot_seeds",
+      "count": 1
     },
     {
-      "tag": "c:tools/knife"
+      "item": "minecraft:red_dye",
+      "count": 1
     }
   ]
 }

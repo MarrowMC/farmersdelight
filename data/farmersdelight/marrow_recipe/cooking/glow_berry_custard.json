@@ -1,22 +1,29 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:glow_berries"
+      "item": "minecraft:glow_berries",
+      "count": 1
     },
     {
-      "tag": "c:drinks/milk"
+      "tag": "c:drinks/milk",
+      "count": 1
     },
     {
-      "tag": "c:eggs"
+      "tag": "c:eggs",
+      "count": 1
     },
     {
-      "item": "minecraft:sugar"
+      "item": "minecraft:sugar",
+      "count": 1
     }
   ],
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:glow_berry_custard"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:glow_berry_custard",
+      "count": 1
+    }
+  ]
 }

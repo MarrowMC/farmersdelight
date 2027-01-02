@@ -1,14 +1,15 @@
 {
   "type": "farmersdelight:cooking",
-  "cookingtime": 100,
+  "duration_ticks": 100,
   "experience": 0.35,
-  "ingredients": [
+  "inputs": [
     {
-      "tag": "c:crops/cabbage"
+      "tag": "c:crops/cabbage",
+      "count": 1
     },
     {
-      "type": "neoforge:compound",
-      "children": [
+      "count": 1,
+      "alternatives": [
         {
           "tag": "c:foods/raw_meat"
         },
@@ -24,8 +25,10 @@
       ]
     }
   ],
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:cabbage_rolls"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:cabbage_rolls",
+      "count": 1
+    }
+  ]
 }

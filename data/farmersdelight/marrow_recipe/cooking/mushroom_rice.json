@@ -1,19 +1,24 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "meals",
+  "inputs": [
     {
-      "item": "minecraft:brown_mushroom"
+      "item": "minecraft:brown_mushroom",
+      "count": 1
     },
     {
-      "item": "minecraft:red_mushroom"
+      "item": "minecraft:red_mushroom",
+      "count": 1
     },
     {
-      "tag": "c:crops/rice"
+      "tag": "c:crops/rice",
+      "count": 1
     },
     {
-      "type": "neoforge:compound",
-      "children": [
+      "count": 1,
+      "alternatives": [
         {
           "item": "minecraft:carrot"
         },
@@ -23,9 +28,10 @@
       ]
     }
   ],
-  "recipe_book_tab": "meals",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:mushroom_rice"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:mushroom_rice",
+      "count": 1
+    }
+  ]
 }

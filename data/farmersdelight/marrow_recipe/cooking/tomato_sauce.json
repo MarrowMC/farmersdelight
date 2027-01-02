@@ -1,17 +1,21 @@
 {
   "type": "farmersdelight:cooking",
-  "cookingtime": 100,
+  "duration_ticks": 100,
   "experience": 0.35,
-  "ingredients": [
+  "inputs": [
     {
-      "tag": "c:crops/tomato"
+      "tag": "c:crops/tomato",
+      "count": 1
     },
     {
-      "tag": "c:crops/tomato"
+      "tag": "c:crops/tomato",
+      "count": 1
     }
   ],
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:tomato_sauce"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:tomato_sauce",
+      "count": 1
+    }
+  ]
 }

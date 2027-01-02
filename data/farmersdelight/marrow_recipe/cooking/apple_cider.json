@@ -1,20 +1,26 @@
 {
   "type": "farmersdelight:cooking",
+  "duration_ticks": 200,
   "experience": 1,
-  "ingredients": [
+  "recipe_book_tab": "drinks",
+  "inputs": [
     {
-      "item": "minecraft:apple"
+      "item": "minecraft:apple",
+      "count": 1
     },
     {
-      "item": "minecraft:apple"
+      "item": "minecraft:apple",
+      "count": 1
     },
     {
-      "item": "minecraft:sugar"
+      "item": "minecraft:sugar",
+      "count": 1
     }
   ],
-  "recipe_book_tab": "drinks",
-  "result": {
-    "count": 1,
-    "id": "farmersdelight:apple_cider"
-  }
+  "outputs": [
+    {
+      "item": "farmersdelight:apple_cider",
+      "count": 1
+    }
+  ]
 }

@@ -1,31 +1,24 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "farmersdelight:wooden_basket"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 1,
-        "id": "farmersdelight:canvas"
-      }
+      "item": "farmersdelight:wooden_basket",
+      "count": 1
     },
     {
-      "item": {
-        "count": 1,
-        "id": "minecraft:stick"
-      }
+      "tag": "minecraft:axes",
+      "count": 1,
+      "catalyst": true
     }
   ],
-  "tool": [
+  "outputs": [
     {
-      "type": "farmersdelight:item_ability",
-      "action": "axe_dig"
+      "item": "farmersdelight:canvas",
+      "count": 1
     },
     {
-      "tag": "minecraft:axes"
+      "item": "minecraft:stick",
+      "count": 1
     }
   ]
 }

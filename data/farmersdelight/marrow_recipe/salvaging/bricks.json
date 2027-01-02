@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:bricks"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 4,
-        "id": "minecraft:brick"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "pickaxe_dig"
+      "item": "minecraft:bricks",
+      "count": 1
     },
     {
-      "tag": "minecraft:pickaxes"
+      "tag": "minecraft:pickaxes",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:brick",
+      "count": 4
     }
   ]
 }

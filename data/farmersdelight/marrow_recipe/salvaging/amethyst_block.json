@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:amethyst_block"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 4,
-        "id": "minecraft:amethyst_shard"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "pickaxe_dig"
+      "item": "minecraft:amethyst_block",
+      "count": 1
     },
     {
-      "tag": "minecraft:pickaxes"
+      "tag": "minecraft:pickaxes",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:amethyst_shard",
+      "count": 4
     }
   ]
 }

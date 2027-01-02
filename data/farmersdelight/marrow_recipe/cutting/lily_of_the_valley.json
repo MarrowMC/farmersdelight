@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:lily_of_the_valley"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 2,
-        "id": "minecraft:white_dye"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "knife_dig"
+      "item": "minecraft:lily_of_the_valley",
+      "count": 1
     },
     {
-      "tag": "c:tools/knife"
+      "tag": "c:tools/knife",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:white_dye",
+      "count": 2
     }
   ]
 }

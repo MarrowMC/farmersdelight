@@ -1,25 +1,20 @@
 {
   "type": "farmersdelight:cutting",
-  "ingredients": [
+  "inputs": [
     {
-      "item": "minecraft:deepslate"
-    }
-  ],
-  "result": [
-    {
-      "item": {
-        "count": 1,
-        "id": "minecraft:cobbled_deepslate"
-      }
-    }
-  ],
-  "tool": [
-    {
-      "type": "farmersdelight:item_ability",
-      "action": "pickaxe_dig"
+      "item": "minecraft:deepslate",
+      "count": 1
     },
     {
-      "tag": "minecraft:pickaxes"
+      "tag": "minecraft:pickaxes",
+      "count": 1,
+      "catalyst": true
+    }
+  ],
+  "outputs": [
+    {
+      "item": "minecraft:cobbled_deepslate",
+      "count": 1
     }
   ]
 }
