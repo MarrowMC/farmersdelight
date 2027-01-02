@@ -2162,3 +2162,119 @@ test "pulse_activity_optional_registration" {
         on_shutdown()
     }
 }
+
+test "simhost_worldgen_heightmap_rarity_and_cached_wild_crops" {
+    let sim = marrow.sim_new()
+    marrow.sim_set_chunk_loaded(sim, 0i32, 0i32, 0i32, true)
+    let sand_id: u32 = 10u32
+    let dirt_id: u32 = 11u32
+    let water_id: u32 = 12u32
+    let rice_lo_id: u32 = 13u32
+    let rice_hi_id: u32 = 14u32
+    marrow.sim_register_block_state(sim, sand_id, "minecraft:sand", true, marrow.BLOCK_KNOWN, 0.5f32, [])
+    marrow.sim_register_block_state(sim, dirt_id, "minecraft:dirt", true, marrow.BLOCK_KNOWN, 0.5f32, [])
+    marrow.sim_register_block_state(sim, water_id, "minecraft:water[level=0]", true, marrow.BLOCK_KNOWN, 0.0f32, [])
+    marrow.sim_register_block_state(sim, rice_lo_id, "farmersdelight:wild_rice[half=lower,waterlogged=true]", false, marrow.BLOCK_KNOWN, 0.0f32, [])
+    marrow.sim_register_block_state(sim, rice_hi_id, "farmersdelight:wild_rice[half=upper,waterlogged=false]", false, marrow.BLOCK_KNOWN, 0.0f32, [])
+    marrow.sim_register_def(sim, content.TBL_BLOCK.to_u8(), fd_hash("wild_cabbages"), 7u32)
+    marrow.sim_register_def(sim, content.TBL_BLOCK.to_u8(), fd_hash("wild_beetroots"), 8u32)
+    let cab_st: u32 = marrow.mod_block_state(7u32)
+    let beet_st: u32 = marrow.mod_block_state(8u32)
+
+    // Populate flat sand beach at y=63 with matching WORLD_SURFACE heightmap (64).
+    let x: i32 = 0i32
+    while x < 16i32 {
+        let z: i32 = 0i32
+        while z < 16i32 {
+            marrow.sim_set_heightmap_y(sim, 0i32, marrow.HEIGHTMAP_WORLD_SURFACE, x, z, 64i32)
+            z += 1i32
+        }
+        x += 1i32
+    }
+
+    let cache: WgStateCache = wg_state_cache_new()
+    let none_buckets: [u8; 1] = [BIOME_NONE]
+    let beach_buckets: [u8; 1] = [BIOME_BEACH]
+    let wet_buckets: [u8; 1] = [BIOME_WET]
+
+    provide { marrow.SimHost(sim) } {
+        let sx: i32 = 0i32
+        while sx < 16i32 {
+            let sz: i32 = 0i32
+            while sz < 16i32 {
+                marrow.WorldWrite.set_block(0i32, sx, 63i32, sz, sand_id)
+                sz += 1i32
+            }
+            sx += 1i32
+        }
+
+        // BIOME_NONE never populates the output-state cache or places blocks.
+        let s: u64 = 0u64
+        while s < 64u64 {
+            generate_wild_crops_in_chunk_cached(0i32, 0i32, 0i32, s, none_buckets, mut cache)
+            s += 1u64
+        }
+        assert !cache.ready
+
+        // Non-Overworld dimensions are ignored.
+        generate_wild_crops_in_chunk_cached(-1i32, 0i32, 0i32, 1u64, beach_buckets, mut cache)
+        assert !cache.ready
+
+        // Beach biome places wild cabbages/beetroots on sand via heightmap_y and caches state IDs.
+        let bs: u64 = 1u64
+        let placed_beach: u32 = 0u32
+        while bs <= 200u64 && placed_beach == 0u32 {
+            generate_wild_crops_in_chunk_cached(0i32, 0i32, 0i32, bs, beach_buckets, mut cache)
+            let bx: i32 = 0i32
+            while bx < 16i32 {
+                let bz: i32 = 0i32
+                while bz < 16i32 {
+                    let st: u32 = marrow.WorldRead.get_block(0i32, bx, 64i32, bz)
+                    if st == cab_st || st == beet_st { placed_beach += 1u32 }
+                    bz += 1i32
+                }
+                bx += 1i32
+            }
+            bs += 1u64
+        }
+        assert placed_beach > 0u32
+        assert cache.ready && cache.wild_cabbages == cab_st && cache.wild_beetroots == beet_st
+
+        // Wet biome places 2-tall wild_rice in shallow water over dirt in chunk (1, 0) using batched get_blocks fallback (no heightmap fixture).
+        marrow.sim_set_chunk_loaded(sim, 0i32, 1i32, 0i32, true)
+        let wx: i32 = 16i32
+        while wx < 32i32 {
+            let wz: i32 = 0i32
+            while wz < 16i32 {
+                marrow.WorldWrite.set_block(0i32, wx, 62i32, wz, dirt_id)
+                marrow.WorldWrite.set_block(0i32, wx, 63i32, wz, water_id)
+                wz += 1i32
+            }
+            wx += 1i32
+        }
+        let ws: u64 = 1u64
+        let placed_rice: u32 = 0u32
+        while ws <= 200u64 && placed_rice == 0u32 {
+            generate_wild_crops_in_chunk_cached(0i32, 1i32, 0i32, ws, wet_buckets, mut cache)
+            let rx: i32 = 16i32
+            while rx < 32i32 {
+                let rz: i32 = 0i32
+                while rz < 16i32 {
+                    if marrow.WorldRead.get_block(0i32, rx, 63i32, rz) == rice_lo_id
+                        && marrow.WorldRead.get_block(0i32, rx, 64i32, rz) == rice_hi_id
+                    {
+                        placed_rice += 1u32
+                    }
+                    rz += 1i32
+                }
+                rx += 1i32
+            }
+            ws += 1u64
+        }
+        assert placed_rice > 0u32
+
+        wg_state_cache_clear(mut cache)
+        assert !cache.ready && cache.wild_cabbages == 0u32
+    }
+    marrow.sim_close(move sim)
+}
