@@ -49,6 +49,8 @@ pub struct FdLiveState {
     pub world: FdWorld
     /// Cached `raw_biome_id -> BIOME_*` lookup table from `Data.registry_ids`.
     pub biome_buckets: Vec<u8>
+    /// Per-world cached wild-crop state IDs and soil/water classifications.
+    pub wg_cache: WgStateCache
 
     // --- Strictly session-only UI & open-container state (never saved) ---
     /// Currently open screen ID (`SCREEN_NONE`, `SCREEN_COOKING_POT`, `SCREEN_CABINET`, `SCREEN_BASKET`).
@@ -129,6 +131,7 @@ priv fn hk_new_live_state() -> FdLiveState {
         addons_early: false
         world: FdWorld.new()
         biome_buckets: Vec.new<u8>()
+        wg_cache: wg_state_cache_new()
         active_screen: SCREEN_NONE
         active_pos: pos_key(0i32, 0i32, 0i32, 0i32)
         active_player: 0u32
@@ -3158,7 +3161,9 @@ pub fn on_chunk_gen() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, 
         hk_refresh_biomes(mut sl[0u64])
     }
     let seed: u64 = marrow.Core.rng_seed()
-    generate_wild_crops_in_chunk(ev.dim, ev.cx, ev.cz, seed, sl[0u64].biome_buckets.view_of())
+    let wg_loc: WgStateCache = sl[0u64].wg_cache
+    generate_wild_crops_in_chunk_cached(ev.dim, ev.cx, ev.cz, seed, sl[0u64].biome_buckets.view_of(), mut wg_loc)
+    sl[0u64].wg_cache = wg_loc
 }
 
 /// World load hook (`HOOK_WORLD_LOAD`): always clears transient UI state (no ghost screens).
@@ -3173,6 +3178,7 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldWrite, marrow.Save, marr
     sl[0u64].prev_attack_down = false
     sl[0u64].c2s_this_tick = 0u32
     sl[0u64].biome_buckets.clear()
+    wg_state_cache_clear(mut sl[0u64].wg_cache)
     sl[0u64].held_skillets.clear()
     FdMetaCache.clear(mut sl[0u64].meta_cache)
     sl[0u64].unmirrored_meta.clear()
